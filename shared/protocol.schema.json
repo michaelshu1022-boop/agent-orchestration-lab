@@ -1,0 +1,1146 @@
+{
+  "$defs": {
+    "AgentSpec": {
+      "description": "Configurable worker agent role specification.",
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "role": {
+          "minLength": 1,
+          "title": "Role",
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "preferred_task_types": {
+          "items": {
+            "enum": [
+              "research",
+              "code",
+              "analysis",
+              "writing",
+              "review",
+              "planning"
+            ],
+            "type": "string"
+          },
+          "title": "Preferred Task Types",
+          "type": "array"
+        },
+        "allowed_models": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Models",
+          "type": "array"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "max_concurrency": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Concurrency"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "role"
+      ],
+      "title": "AgentSpec",
+      "type": "object"
+    },
+    "AggregationResult": {
+      "description": "Standard payload shape for ``aggregation_completed`` events.",
+      "properties": {
+        "summary": {
+          "default": "",
+          "title": "Summary",
+          "type": "string"
+        },
+        "merged_output": {
+          "title": "Merged Output",
+          "type": "string"
+        },
+        "sections": {
+          "items": {
+            "$ref": "#/$defs/AggregationSection"
+          },
+          "title": "Sections",
+          "type": "array"
+        },
+        "source_task_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Source Task Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "merged_output"
+      ],
+      "title": "AggregationResult",
+      "type": "object"
+    },
+    "AggregationSection": {
+      "description": "Single task contribution within the aggregated deliverable.",
+      "properties": {
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "agent_id": {
+          "title": "Agent Id",
+          "type": "string"
+        },
+        "model_id": {
+          "default": "",
+          "title": "Model Id",
+          "type": "string"
+        },
+        "order": {
+          "default": 1,
+          "title": "Order",
+          "type": "integer"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "content": {
+          "title": "Content",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id",
+        "title",
+        "agent_id",
+        "summary",
+        "content"
+      ],
+      "title": "AggregationSection",
+      "type": "object"
+    },
+    "DecomposeRequest": {
+      "properties": {
+        "goal": {
+          "minLength": 1,
+          "title": "Goal",
+          "type": "string"
+        },
+        "mode": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "mock",
+            "llm"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "seed": {
+          "default": 42,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "routing_policy": {
+          "default": "balanced",
+          "enum": [
+            "balanced",
+            "quality",
+            "cost",
+            "speed"
+          ],
+          "title": "Routing Policy",
+          "type": "string"
+        }
+      },
+      "required": [
+        "goal"
+      ],
+      "title": "DecomposeRequest",
+      "type": "object"
+    },
+    "EvaluationCheck": {
+      "description": "Single rubric check produced by Evaluator.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "passed",
+        "detail"
+      ],
+      "title": "EvaluationCheck",
+      "type": "object"
+    },
+    "EvaluationResult": {
+      "description": "Standard payload shape for ``evaluation_completed`` / ``evaluation_failed``.",
+      "properties": {
+        "score": {
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Score",
+          "type": "number"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/EvaluationCheck"
+          },
+          "title": "Checks",
+          "type": "array"
+        },
+        "feedback": {
+          "title": "Feedback",
+          "type": "string"
+        },
+        "round": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Round",
+          "type": "integer"
+        },
+        "iteration": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Iteration",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "score",
+        "passed",
+        "feedback"
+      ],
+      "title": "EvaluationResult",
+      "type": "object"
+    },
+    "FailureInjection": {
+      "description": "Deterministic failure injection rule for resilience experiments.",
+      "properties": {
+        "task_id": {
+          "minLength": 1,
+          "title": "Task Id",
+          "type": "string"
+        },
+        "fail_on_attempt": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Fail On Attempt",
+          "type": "integer"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "title": "FailureInjection",
+      "type": "object"
+    },
+    "HealthResponse": {
+      "properties": {
+        "status": {
+          "const": "ok",
+          "default": "ok",
+          "title": "Status",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "mock",
+            "llm"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "providers": {
+          "items": {
+            "$ref": "#/$defs/ProviderStatus"
+          },
+          "title": "Providers",
+          "type": "array"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "title": "HealthResponse",
+      "type": "object"
+    },
+    "InsertTaskCommand": {
+      "properties": {
+        "cmd": {
+          "const": "insert_task",
+          "title": "Cmd",
+          "type": "string"
+        },
+        "task": {
+          "$ref": "#/$defs/TaskNode"
+        },
+        "depends_on": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Depends On",
+          "type": "array"
+        }
+      },
+      "required": [
+        "cmd",
+        "task"
+      ],
+      "title": "InsertTaskCommand",
+      "type": "object"
+    },
+    "ModelSpec": {
+      "description": "Registered model specification (Mock or OpenAI-compatible provider).",
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "provider": {
+          "minLength": 1,
+          "title": "Provider",
+          "type": "string"
+        },
+        "tier": {
+          "default": "balanced",
+          "enum": [
+            "fast",
+            "balanced",
+            "strong"
+          ],
+          "title": "Tier",
+          "type": "string"
+        },
+        "speed_score": {
+          "default": 75,
+          "maximum": 100,
+          "minimum": 1,
+          "title": "Speed Score",
+          "type": "integer"
+        },
+        "quality_score": {
+          "default": 80,
+          "maximum": 100,
+          "minimum": 1,
+          "title": "Quality Score",
+          "type": "integer"
+        },
+        "input_cost_per_1k_usd": {
+          "default": 0.001,
+          "minimum": 0.0,
+          "title": "Input Cost Per 1K Usd",
+          "type": "number"
+        },
+        "output_cost_per_1k_usd": {
+          "default": 0.003,
+          "minimum": 0.0,
+          "title": "Output Cost Per 1K Usd",
+          "type": "number"
+        },
+        "context_window": {
+          "default": 128000,
+          "minimum": 1024,
+          "title": "Context Window",
+          "type": "integer"
+        },
+        "requires_key": {
+          "default": false,
+          "title": "Requires Key",
+          "type": "boolean"
+        },
+        "configured": {
+          "default": true,
+          "title": "Configured",
+          "type": "boolean"
+        },
+        "is_example_pricing": {
+          "default": true,
+          "title": "Is Example Pricing",
+          "type": "boolean"
+        },
+        "price_note": {
+          "default": "示例配置，可修改",
+          "title": "Price Note",
+          "type": "string"
+        },
+        "base_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Base Url"
+        },
+        "api_model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Api Model"
+        },
+        "env_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Env Key"
+        },
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "provider"
+      ],
+      "title": "ModelSpec",
+      "type": "object"
+    },
+    "PauseCommand": {
+      "properties": {
+        "cmd": {
+          "const": "pause",
+          "title": "Cmd",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cmd"
+      ],
+      "title": "PauseCommand",
+      "type": "object"
+    },
+    "Plan": {
+      "description": "Validated DAG execution plan produced by Planner.",
+      "properties": {
+        "plan_id": {
+          "minLength": 1,
+          "title": "Plan Id",
+          "type": "string"
+        },
+        "goal": {
+          "minLength": 1,
+          "title": "Goal",
+          "type": "string"
+        },
+        "source": {
+          "default": "mock",
+          "enum": [
+            "mock",
+            "llm"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/TaskNode"
+          },
+          "minItems": 1,
+          "title": "Tasks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "plan_id",
+        "goal",
+        "tasks"
+      ],
+      "title": "Plan",
+      "type": "object"
+    },
+    "PresetScenario": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "category": {
+          "title": "Category",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "goal": {
+          "title": "Goal",
+          "type": "string"
+        },
+        "seed": {
+          "default": 42,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "recommended_policy": {
+          "default": "balanced",
+          "enum": [
+            "balanced",
+            "quality",
+            "cost",
+            "speed"
+          ],
+          "title": "Recommended Policy",
+          "type": "string"
+        },
+        "force_eval_fail_once": {
+          "default": false,
+          "title": "Force Eval Fail Once",
+          "type": "boolean"
+        },
+        "failure_injection": {
+          "items": {
+            "$ref": "#/$defs/FailureInjection"
+          },
+          "title": "Failure Injection",
+          "type": "array"
+        },
+        "plan": {
+          "$ref": "#/$defs/Plan"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "category",
+        "description",
+        "goal",
+        "plan"
+      ],
+      "title": "PresetScenario",
+      "type": "object"
+    },
+    "ProviderStatus": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "configured": {
+          "title": "Configured",
+          "type": "boolean"
+        },
+        "base_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Base Url"
+        },
+        "default_model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Default Model"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "configured"
+      ],
+      "title": "ProviderStatus",
+      "type": "object"
+    },
+    "ResetCommand": {
+      "properties": {
+        "cmd": {
+          "const": "reset",
+          "title": "Cmd",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cmd"
+      ],
+      "title": "ResetCommand",
+      "type": "object"
+    },
+    "ResumeCommand": {
+      "properties": {
+        "cmd": {
+          "const": "resume",
+          "title": "Cmd",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cmd"
+      ],
+      "title": "ResumeCommand",
+      "type": "object"
+    },
+    "RetryCommand": {
+      "properties": {
+        "cmd": {
+          "const": "retry",
+          "title": "Cmd",
+          "type": "string"
+        },
+        "task_id": {
+          "minLength": 1,
+          "title": "Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cmd",
+        "task_id"
+      ],
+      "title": "RetryCommand",
+      "type": "object"
+    },
+    "RunConfig": {
+      "description": "Runtime execution configuration passed with a start command.",
+      "properties": {
+        "agents": {
+          "items": {
+            "$ref": "#/$defs/AgentSpec"
+          },
+          "title": "Agents",
+          "type": "array"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/ModelSpec"
+          },
+          "title": "Models",
+          "type": "array"
+        },
+        "routing_policy": {
+          "default": "balanced",
+          "enum": [
+            "balanced",
+            "quality",
+            "cost",
+            "speed"
+          ],
+          "title": "Routing Policy",
+          "type": "string"
+        },
+        "speed": {
+          "default": 1.0,
+          "maximum": 10.0,
+          "minimum": 0.25,
+          "title": "Speed",
+          "type": "number"
+        },
+        "seed": {
+          "default": 42,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "failure_injection": {
+          "items": {
+            "$ref": "#/$defs/FailureInjection"
+          },
+          "title": "Failure Injection",
+          "type": "array"
+        },
+        "max_retries": {
+          "default": 2,
+          "maximum": 5,
+          "minimum": 0,
+          "title": "Max Retries",
+          "type": "integer"
+        },
+        "force_eval_fail_once": {
+          "default": false,
+          "title": "Force Eval Fail Once",
+          "type": "boolean"
+        },
+        "max_replans": {
+          "default": 1,
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Max Replans",
+          "type": "integer"
+        }
+      },
+      "title": "RunConfig",
+      "type": "object"
+    },
+    "RunEvent": {
+      "description": "Monotonically sequenced orchestration runtime event.",
+      "properties": {
+        "seq": {
+          "minimum": 1,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "run_id": {
+          "minLength": 1,
+          "title": "Run Id",
+          "type": "string"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "number"
+        },
+        "type": {
+          "enum": [
+            "run_started",
+            "plan_ready",
+            "task_ready",
+            "task_waiting",
+            "task_dispatched",
+            "task_started",
+            "task_token",
+            "task_completed",
+            "task_failed",
+            "task_retry",
+            "task_skipped",
+            "agent_routed",
+            "aggregation_started",
+            "aggregation_completed",
+            "evaluation_started",
+            "evaluation_completed",
+            "evaluation_failed",
+            "replan",
+            "task_inserted",
+            "run_paused",
+            "run_resumed",
+            "run_completed",
+            "run_failed",
+            "log"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "task_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Task Id"
+        },
+        "agent_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Agent Id"
+        },
+        "model_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model Id"
+        },
+        "payload": {
+          "additionalProperties": true,
+          "title": "Payload",
+          "type": "object"
+        }
+      },
+      "required": [
+        "seq",
+        "run_id",
+        "ts",
+        "type"
+      ],
+      "title": "RunEvent",
+      "type": "object"
+    },
+    "StartCommand": {
+      "properties": {
+        "cmd": {
+          "const": "start",
+          "title": "Cmd",
+          "type": "string"
+        },
+        "plan": {
+          "$ref": "#/$defs/Plan"
+        },
+        "config": {
+          "$ref": "#/$defs/RunConfig"
+        }
+      },
+      "required": [
+        "cmd",
+        "plan"
+      ],
+      "title": "StartCommand",
+      "type": "object"
+    },
+    "StepCommand": {
+      "properties": {
+        "cmd": {
+          "const": "step",
+          "title": "Cmd",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cmd"
+      ],
+      "title": "StepCommand",
+      "type": "object"
+    },
+    "TaskCompletedPayload": {
+      "description": "Standard payload shape for ``task_completed`` events.",
+      "properties": {
+        "input": {
+          "title": "Input",
+          "type": "string"
+        },
+        "output": {
+          "title": "Output",
+          "type": "string"
+        },
+        "latency_ms": {
+          "minimum": 0,
+          "title": "Latency Ms",
+          "type": "integer"
+        },
+        "prompt_tokens": {
+          "minimum": 0,
+          "title": "Prompt Tokens",
+          "type": "integer"
+        },
+        "completion_tokens": {
+          "minimum": 0,
+          "title": "Completion Tokens",
+          "type": "integer"
+        },
+        "total_tokens": {
+          "minimum": 0,
+          "title": "Total Tokens",
+          "type": "integer"
+        },
+        "cost_usd": {
+          "minimum": 0.0,
+          "title": "Cost Usd",
+          "type": "number"
+        },
+        "cost_is_estimate": {
+          "default": true,
+          "title": "Cost Is Estimate",
+          "type": "boolean"
+        },
+        "cost_note": {
+          "default": "按示例单价估算",
+          "title": "Cost Note",
+          "type": "string"
+        },
+        "attempt": {
+          "minimum": 1,
+          "title": "Attempt",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "input",
+        "output",
+        "latency_ms",
+        "prompt_tokens",
+        "completion_tokens",
+        "total_tokens",
+        "cost_usd",
+        "attempt"
+      ],
+      "title": "TaskCompletedPayload",
+      "type": "object"
+    },
+    "TaskNode": {
+      "description": "Single executable task node inside an orchestration DAG.",
+      "properties": {
+        "id": {
+          "description": "任务唯一标识，例如 t1",
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "title": {
+          "description": "任务简短标题",
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "description": "任务具体目标与产出说明",
+          "title": "Description",
+          "type": "string"
+        },
+        "task_type": {
+          "description": "任务类型，用于 Agent 与模型路由",
+          "enum": [
+            "research",
+            "code",
+            "analysis",
+            "writing",
+            "review",
+            "planning"
+          ],
+          "title": "Task Type",
+          "type": "string"
+        },
+        "complexity": {
+          "default": "medium",
+          "description": "任务复杂度",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Complexity",
+          "type": "string"
+        },
+        "depends_on": {
+          "description": "上游前置任务 ID 列表",
+          "items": {
+            "type": "string"
+          },
+          "title": "Depends On",
+          "type": "array"
+        },
+        "agent_id": {
+          "default": "",
+          "description": "路由分配的 Agent ID",
+          "title": "Agent Id",
+          "type": "string"
+        },
+        "model_id": {
+          "default": "",
+          "description": "路由分配的模型 ID",
+          "title": "Model Id",
+          "type": "string"
+        },
+        "route_reason": {
+          "default": "",
+          "description": "路由决策说明",
+          "title": "Route Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "task_type"
+      ],
+      "title": "TaskNode",
+      "type": "object"
+    }
+  },
+  "description": "Root bundle exposing every shared protocol type in one JSON Schema.",
+  "properties": {
+    "plan": {
+      "$ref": "#/$defs/Plan"
+    },
+    "task_node": {
+      "$ref": "#/$defs/TaskNode"
+    },
+    "agent_spec": {
+      "$ref": "#/$defs/AgentSpec"
+    },
+    "model_spec": {
+      "$ref": "#/$defs/ModelSpec"
+    },
+    "failure_injection": {
+      "$ref": "#/$defs/FailureInjection"
+    },
+    "run_config": {
+      "$ref": "#/$defs/RunConfig"
+    },
+    "run_event": {
+      "$ref": "#/$defs/RunEvent"
+    },
+    "task_completed_payload": {
+      "$ref": "#/$defs/TaskCompletedPayload"
+    },
+    "aggregation_result": {
+      "$ref": "#/$defs/AggregationResult"
+    },
+    "evaluation_result": {
+      "$ref": "#/$defs/EvaluationResult"
+    },
+    "ws_command": {
+      "discriminator": {
+        "mapping": {
+          "insert_task": "#/$defs/InsertTaskCommand",
+          "pause": "#/$defs/PauseCommand",
+          "reset": "#/$defs/ResetCommand",
+          "resume": "#/$defs/ResumeCommand",
+          "retry": "#/$defs/RetryCommand",
+          "start": "#/$defs/StartCommand",
+          "step": "#/$defs/StepCommand"
+        },
+        "propertyName": "cmd"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/StartCommand"
+        },
+        {
+          "$ref": "#/$defs/PauseCommand"
+        },
+        {
+          "$ref": "#/$defs/ResumeCommand"
+        },
+        {
+          "$ref": "#/$defs/StepCommand"
+        },
+        {
+          "$ref": "#/$defs/RetryCommand"
+        },
+        {
+          "$ref": "#/$defs/InsertTaskCommand"
+        },
+        {
+          "$ref": "#/$defs/ResetCommand"
+        }
+      ],
+      "title": "Ws Command"
+    },
+    "decompose_request": {
+      "$ref": "#/$defs/DecomposeRequest"
+    },
+    "health_response": {
+      "$ref": "#/$defs/HealthResponse"
+    },
+    "preset_scenario": {
+      "$ref": "#/$defs/PresetScenario"
+    }
+  },
+  "required": [
+    "plan",
+    "task_node",
+    "agent_spec",
+    "model_spec",
+    "failure_injection",
+    "run_config",
+    "run_event",
+    "task_completed_payload",
+    "aggregation_result",
+    "evaluation_result",
+    "ws_command",
+    "decompose_request",
+    "health_response",
+    "preset_scenario"
+  ],
+  "title": "Agent Orchestration Lab Protocol Schema",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

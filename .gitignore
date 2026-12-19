@@ -1,0 +1,38 @@
+# briefs
+MVP_BRIEF.md
+*_BRIEF.md
+
+# node
+node_modules/
+dist/
+dist-ssr/
+*.local
+.vite/
+
+# python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# env / secrets
+.env
+.env.*
+!.env.example
+
+# tooling / design artifacts
+.stitch/
+.vercel/
+playwright-report/
+test-results/
+screenshots/
+
+# os / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log

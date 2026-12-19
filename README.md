@@ -1,0 +1,114 @@
+# Agent Orchestration Lab
+
+面向 **LLM-Powered Task Orchestration** 的交互式 Web 学习与实验平台。通过可视化、可操作、真实运行的编排引擎，帮助学习者直观理解复杂任务如何经过 **Planner → Router → Scheduler → Worker(s) → Aggregator → Evaluator（含 Replan 闭环）** 协同完成。
+
+> 默认开箱即用：内置确定性浏览器 **Mock Engine**，无需配置后端或任何 API Key 即可完整体验 6 个实验模块；同时支持连接本地 **FastAPI + LangGraph** 后端与 OpenAI 兼容多模型路由。
+
+---
+
+## 核心模块
+
+1. **架构学习（Architecture Studio）**
+   - 交互式架构流程图（含 Evaluator 不通过回退重规划闭环），点击任意角色查看职责边界、输入输出、失败模式与仓库真实 LangGraph 源码片段，支持分步执行讲解。
+2. **任务拆解实验室（Task Decomposition Lab）**
+   - 内置 5 个高质量复杂任务预设与任意自然语言目标拆解，实时展示通过 Schema 校验的结构化 JSON、依赖关系列表与纯 SVG 可编辑 DAG（拖拽节点、端口连线、环检测拒绝与环路径高亮、双向同步）。
+3. **智能调度实验室（Smart Scheduler & Routing Lab）**
+   - 配置 5 类 Agent（Research / Coder / Analyst / Writer / Critic）与模型池（Mock 三档 + OpenRouter / Groq / Gemini 预设），在 `balanced` / `quality` / `cost` / `speed` 路由策略间切换并即时查看路由理由；支持并行泳道可视化与 `开始 / 暂停 / 继续 / 单步 / 重试 / 重置 / 倍速` 完整运行控制。
+4. **执行可视化（Live Execution Visualizer）**
+   - 统一事件流驱动只读 DAG 与 GSAP 任务包沿边流动动画；实时统计完成数、失败数、最大并行度、Token 用量、耗时与估算成本；点击任意事件或节点查看完整输入输出与模型详情。
+5. **结果评估实验室（Aggregation & Evaluation Lab）**
+   - 展示 Aggregator 按拓扑顺序合并分支产出的过程，以及 Evaluator 四维度（完整性、一致性、目标覆盖度、结构格式）逐项评分；内置 **失败注入实验**、**动态插入任务** 与一键复现 **「评估失败 → 重规划 → 复评通过」** 预设（固定 `seed=77`）。
+6. **学习模式与检查抽屉（Guided Learning Mode & Inspector）**
+   - 10 个基于真实运行事件判定的循序渐进学习任务，进度与最近计划自动保存至浏览器 `localStorage`；检查抽屉支持按组件过滤运行日志并与真实后端源码对照。
+
+---
+
+## 项目结构
+
+```text
+agent-orchestration-lab/
+├── frontend/               # Vue 3 + TypeScript + Vite + GSAP（纯 SVG DAG，内置 Mock Engine）
+│   └── src/
+│       ├── contracts/      # 统一协议类型与 OrchestrationEngine 接口
+│       ├── engine/         # 浏览器 Mock Engine、Live WebSocket Client、路由与预设
+│       ├── stores/         # Vue 组合式共享状态（含 localStorage 持久化）
+│       └── components/     # 6 大模块、DAG 画布、外壳、检查与设置抽屉
+├── backend/                # Python 3.13 + FastAPI + LangGraph + Pydantic v2（uv 管理）
+│   ├── app/
+│   │   ├── main.py         # REST API (/api/health, /api/decompose, /api/models, /api/presets)
+│   │   ├── ws.py           # WebSocket 控制会话 (/ws/run)
+│   │   ├── schemas.py      # Pydantic v2 统一协议模型与 DAG 校验
+│   │   ├── graph/          # LangGraph StateGraph 与并发调度器
+│   │   ├── providers/      # OpenAI 兼容多模型路由与环境变量 Key 读取
+│   │   └── mock/           # 确定性后端 Mock Planner / Worker / Evaluator
+│   └── tests/              # pytest 自动化测试
+├── shared/                 # 导出的 JSON Schema 与示例事件流（normal_run / replan_run）
+├── DESIGN.md               # 界面设计规范与动效约束
+└── vercel.json             # Vercel 纯静态前端部署配置
+```
+
+---
+
+## 本地启动
+
+### 1. 前端（无需后端即可完整运行）
+
+要求：Node.js >= 20、npm >= 10。
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+常用前端校验与构建命令：
+
+```bash
+cd frontend
+npm run typecheck
+npm run build
+npm run preview
+```
+
+### 2. 后端（可选，用于体验 Live FastAPI + LangGraph 模式）
+
+要求：Python >= 3.13、[uv](https://docs.astral.sh/uv/)。
+
+```bash
+cd backend
+uv sync
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+运行后端测试：
+
+```bash
+cd backend
+uv run pytest -v
+```
+
+---
+
+## Mock 与 Live 模式切换
+
+- **默认 Mock 模式**：前端页面加载时默认使用浏览器内置 `MockBrowserEngine`，**不会在页面加载时自动探测或请求本地后端**，确保静态部署零控制台报错。
+- **手动切换 Live 模式**：
+  1. 启动本地 FastAPI 后端（默认 `http://127.0.0.1:8000`）。
+  2. 点击页面顶部右上角 **「设置」** 按钮打开设置抽屉。
+  3. 填写后端服务地址并点击 **「连接后端」**。
+  4. 连接成功后，顶部模式徽标将切换为 `Live FastAPI + LangGraph`，任务拆解与 WebSocket 运行事件由后端真实驱动；若后端不可达或会话断开，系统将平滑回退至浏览器 Mock Engine 并显示提示。
+- **外部模型 API Key 安全说明**：
+  - 前端不采集、不保存、不传输任何第三方 API Key。
+  - 若需后端调用真实模型，请复制 `backend/.env.example` 为 `backend/.env`（或设置服务端环境变量），配置 `OPENROUTER_API_KEY`、`GROQ_API_KEY` 或 `GEMINI_API_KEY`。未配置 Key 时后端自动以确定性 Mock 模式运行。
+
+---
+
+## Vercel 静态部署
+
+仓库根目录已包含 [`vercel.json`](./vercel.json)，将项目直接导入 Vercel 即可完成纯静态构建与部署（无需 Python 环境）：
+
+- **Framework Preset**: Vite
+- **Install Command**: `cd frontend && npm ci`
+- **Build Command**: `cd frontend && npm run build`
+- **Output Directory**: `frontend/dist`
+- **SPA Fallback**: 所有路由重写至 `/index.html`

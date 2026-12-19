@@ -1,0 +1,79 @@
+:root {
+  /* Base Neutrals & Surfaces (Cool Zinc-Slate Ramp — No Pure Black) */
+  --bg-canvas: #0b0d11;
+  --bg-panel: #11141b;
+  --bg-surface: #171b24;
+  --bg-active: #1e2430;
+  --bg-well: #0e1117;
+  --bg-scrim: rgba(7, 9, 13, 0.58);
+
+  /* Structural Rules */
+  --border-subtle: #242a36;
+  --border-button: #2c3444;
+  --border-active: #364054;
+  --grid-dot: #1b202c;
+
+  /* Typography Ink */
+  --ink-primary: #eceff4;
+  --ink-secondary: #9aa4b5;
+  --ink-muted: #667185;
+  --ink-on-accent: #f4f7fa;
+
+  /* Singular Primary Accent (Calibrated Cerulean) */
+  --accent-primary: #3b82a6;
+  --accent-primary-hover: #4a93b8;
+  --accent-highlight: #5ca4c9;
+  --accent-tint: rgba(59, 130, 166, 0.14);
+  --accent-border: rgba(92, 164, 201, 0.45);
+
+  /* Danger Action */
+  --danger-bg: rgba(194, 88, 93, 0.14);
+  --danger-border: rgba(194, 88, 93, 0.45);
+  --danger-ink: #e08b90;
+
+  /* Semantic Task & Verification Statuses */
+  --status-pending: #7a8599;
+  --status-pending-tint: rgba(122, 133, 153, 0.12);
+  --status-waiting: #b88e4a;
+  --status-waiting-tint: rgba(184, 142, 74, 0.14);
+  --status-ready: #4f919e;
+  --status-ready-tint: rgba(79, 145, 158, 0.14);
+  --status-running: #4c98bf;
+  --status-running-tint: rgba(76, 152, 191, 0.16);
+  --status-completed: #49946f;
+  --status-completed-tint: rgba(73, 148, 111, 0.14);
+  --status-failed: #c2585d;
+  --status-failed-tint: rgba(194, 88, 93, 0.15);
+  --status-retrying: #c78440;
+  --status-retrying-tint: rgba(199, 132, 64, 0.15);
+  --status-skipped: #5e6676;
+  --status-skipped-tint: rgba(94, 102, 118, 0.12);
+
+  /* Typography */
+  --font-sans: 'IBM Plex Sans', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', ui-monospace, monospace;
+
+  /* Radii */
+  --radius-panel: 6px;
+  --radius-control: 4px;
+  --radius-full: 9999px;
+
+  /* Layout Dimensions */
+  --header-height: 52px;
+  --panel-header-height: 38px;
+
+  /* Spacing Scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* Elevation */
+  --shadow-drawer: 0 16px 40px rgba(4, 6, 10, 0.65);
+
+  /* Transitions */
+  --transition-fast: 140ms cubic-bezier(0.2, 0, 0, 1);
+  --transition-base: 200ms cubic-bezier(0.2, 0, 0, 1);
+}
