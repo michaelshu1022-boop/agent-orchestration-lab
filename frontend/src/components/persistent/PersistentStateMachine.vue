@@ -33,7 +33,7 @@ interface RoleChipDef {
   w: number
 }
 
-// ViewBox 680 x 216 — fits cleanly in center column at both 1440x900 and 1280x800
+// ViewBox 680 x 238 — fits cleanly in center column at both 1440x900 and 1280x800
 const STAGE_NODES: StageNodeDef[] = [
   {
     id: 'goal',
@@ -104,17 +104,17 @@ const STAGE_NODES: StageNodeDef[] = [
 ]
 
 const ROLE_CHIPS: RoleChipDef[] = [
-  { id: 'planner', label: 'Planner', cnLabel: '规划', x: 16, y: 194, w: 100 },
-  { id: 'executor', label: 'Executor', cnLabel: '执行', x: 122, y: 194, w: 104 },
-  { id: 'evaluator', label: 'Evaluator', cnLabel: '评估', x: 232, y: 194, w: 106 },
-  { id: 'memory', label: 'Memory', cnLabel: '记忆', x: 344, y: 194, w: 100 },
-  { id: 'checkpoint', label: 'Checkpoint', cnLabel: '检查点', x: 450, y: 194, w: 110 },
+  { id: 'planner', label: 'Planner', cnLabel: '规划', x: 16, y: 208, w: 100 },
+  { id: 'executor', label: 'Executor', cnLabel: '执行', x: 122, y: 208, w: 104 },
+  { id: 'evaluator', label: 'Evaluator', cnLabel: '评估', x: 232, y: 208, w: 106 },
+  { id: 'memory', label: 'Memory', cnLabel: '记忆', x: 344, y: 208, w: 100 },
+  { id: 'checkpoint', label: 'Checkpoint', cnLabel: '检查点', x: 450, y: 208, w: 110 },
   {
     id: 'loop_controller',
     label: 'Loop Ctrl',
     cnLabel: '循环守卫',
     x: 566,
-    y: 194,
+    y: 208,
     w: 98,
   },
 ]
@@ -401,7 +401,7 @@ onUnmounted(() => {
       <svg
         ref="svgRef"
         class="psm-svg"
-        viewBox="0 0 680 226"
+        viewBox="0 0 680 238"
         preserveAspectRatio="xMidYMid meet"
         role="img"
         aria-label="持续执行状态机：Goal 到 Planning、Execution、Verification、Reflection、Replanning 闭环"
@@ -458,7 +458,7 @@ onUnmounted(() => {
           x="160"
           y="10"
           width="476"
-          height="176"
+          height="190"
           rx="6"
           fill="rgba(17, 20, 27, 0.55)"
           stroke="#242A36"
@@ -466,10 +466,10 @@ onUnmounted(() => {
           stroke-dasharray="4 4"
         />
         <text
-          x="170"
-          y="177"
+          x="172"
+          y="194"
           fill="#667185"
-          font-size="10"
+          font-size="9.5"
           font-family="var(--font-mono)"
         >
           PERSISTENT LOOP (GUARDED)
@@ -736,8 +736,19 @@ onUnmounted(() => {
 .psm-svg {
   display: block;
   width: 100%;
-  height: 196px;
-  max-height: 204px;
+  height: 186px;
+  max-height: 196px;
+}
+
+@media (max-height: 840px) {
+  .psm-canvas-wrap {
+    padding: 4px 8px 6px;
+  }
+
+  .psm-svg {
+    height: 164px;
+    max-height: 170px;
+  }
 }
 
 .psm-node {

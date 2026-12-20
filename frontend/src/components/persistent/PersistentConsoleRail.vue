@@ -99,6 +99,78 @@ function formatCheckpointTime(ts: number): string {
       :meta="`${pStore.presets.length} 内置实验`"
     />
 
+    <!-- Pinned Control Deck: Always Above the Fold at 1280x800 and 1440x900 -->
+    <div class="console-pinned-deck">
+      <div class="transport-grid">
+        <LabButton
+          variant="primary"
+          size="sm"
+          :disabled="isActiveRun || pStore.config.goal.trim().length === 0"
+          @click="pStore.startRun()"
+        >
+          <Play :size="13" />
+          <span>启动</span>
+        </LabButton>
+
+        <LabButton
+          variant="secondary"
+          size="sm"
+          :disabled="!canPauseOrResume"
+          @click="handlePauseOrResume"
+        >
+          <Play v-if="pStore.status === 'paused'" :size="13" />
+          <Pause v-else :size="13" />
+          <span>{{ pStore.status === 'paused' ? '恢复' : '暂停' }}</span>
+        </LabButton>
+
+        <LabButton
+          variant="danger"
+          size="sm"
+          :disabled="!canTerminate"
+          @click="pStore.terminateRun('用户通过任务控制台终止执行')"
+        >
+          <Square :size="12" />
+          <span>终止</span>
+        </LabButton>
+
+        <LabButton
+          variant="ghost"
+          size="sm"
+          @click="pStore.resetRun()"
+        >
+          <RotateCcw :size="13" />
+          <span>重置</span>
+        </LabButton>
+      </div>
+
+      <div class="speed-approval-row">
+        <div class="speed-chips" role="group" aria-label="执行倍速">
+          <span class="mini-label">倍速</span>
+          <button
+            v-for="spd in SPEED_OPTIONS"
+            :key="spd"
+            type="button"
+            class="speed-chip mono-num"
+            :class="{ 'is-active': pStore.config.speed === spd }"
+            @click="pStore.updateConfig({ speed: spd })"
+          >
+            {{ spd }}×
+          </button>
+        </div>
+
+        <button
+          type="button"
+          class="approval-toggle"
+          :class="{ 'is-on': pStore.config.require_approval }"
+          :aria-pressed="pStore.config.require_approval"
+          @click="handleToggleApproval"
+        >
+          <ShieldCheck :size="12" />
+          <span>关键操作审批</span>
+        </button>
+      </div>
+    </div>
+
     <div class="console-scroll pane-scroll">
       <!-- Section 1: 3 Built-in Experiments -->
       <div class="rail-section">
@@ -125,8 +197,13 @@ function formatCheckpointTime(ts: number): string {
         </div>
       </div>
 
-      <!-- Section 2: Goal, Guards & Transport Controls -->
+      <!-- Section 2: Long-term Goal & Loop Guards -->
       <div class="rail-section">
+        <div class="section-head">
+          <span>长期目标与运行护栏</span>
+          <span class="section-hint">预算与退出条件</span>
+        </div>
+
         <div class="lab-field">
           <label class="lab-label" for="persistent-goal-input">长期目标</label>
           <textarea
@@ -182,78 +259,9 @@ function formatCheckpointTime(ts: number): string {
             />
           </div>
         </div>
-
-        <div class="speed-approval-row">
-          <div class="speed-chips" role="group" aria-label="执行倍速">
-            <span class="mini-label">倍速</span>
-            <button
-              v-for="spd in SPEED_OPTIONS"
-              :key="spd"
-              type="button"
-              class="speed-chip mono-num"
-              :class="{ 'is-active': pStore.config.speed === spd }"
-              @click="pStore.updateConfig({ speed: spd })"
-            >
-              {{ spd }}×
-            </button>
-          </div>
-
-          <button
-            type="button"
-            class="approval-toggle"
-            :class="{ 'is-on': pStore.config.require_approval }"
-            :aria-pressed="pStore.config.require_approval"
-            @click="handleToggleApproval"
-          >
-            <ShieldCheck :size="12" />
-            <span>关键操作审批</span>
-          </button>
-        </div>
-
-        <div class="transport-grid">
-          <LabButton
-            variant="primary"
-            size="sm"
-            :disabled="isActiveRun || pStore.config.goal.trim().length === 0"
-            @click="pStore.startRun()"
-          >
-            <Play :size="13" />
-            <span>启动</span>
-          </LabButton>
-
-          <LabButton
-            variant="secondary"
-            size="sm"
-            :disabled="!canPauseOrResume"
-            @click="handlePauseOrResume"
-          >
-            <Play v-if="pStore.status === 'paused'" :size="13" />
-            <Pause v-else :size="13" />
-            <span>{{ pStore.status === 'paused' ? '恢复' : '暂停' }}</span>
-          </LabButton>
-
-          <LabButton
-            variant="danger"
-            size="sm"
-            :disabled="!canTerminate"
-            @click="pStore.terminateRun('用户通过任务控制台终止执行')"
-          >
-            <Square :size="12" />
-            <span>终止</span>
-          </LabButton>
-
-          <LabButton
-            variant="ghost"
-            size="sm"
-            @click="pStore.resetRun()"
-          >
-            <RotateCcw :size="13" />
-            <span>重置</span>
-          </LabButton>
-        </div>
       </div>
 
-      <!-- Section 3: Fault Injection & Checkpoint Recovery -->
+      <!-- Section 3: Fault Simulation & Recovery -->
       <div class="rail-section">
         <div class="section-head">
           <span class="head-with-icon">
@@ -275,7 +283,10 @@ function formatCheckpointTime(ts: number): string {
             <span>{{ fault.label }}</span>
           </button>
         </div>
+      </div>
 
+      <!-- Section 4: Saved Checkpoints -->
+      <div class="rail-section">
         <div class="cp-block">
           <div class="section-head">
             <span class="head-with-icon">
@@ -330,16 +341,33 @@ function formatCheckpointTime(ts: number): string {
 .console-rail {
   display: flex;
   flex-direction: column;
+  height: 100%;
+  max-height: 100%;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   background-color: var(--bg-panel);
   border-right: 1px solid var(--border-subtle);
 }
 
-.console-scroll {
-  flex: 1;
+.console-pinned-deck {
+  flex-shrink: 0;
+  padding: 10px 13px;
+  background-color: var(--bg-well);
+  border-bottom: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
+  gap: 8px;
+}
+
+.console-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 20px;
 }
 
 .rail-section {
@@ -436,7 +464,11 @@ function formatCheckpointTime(ts: number): string {
 .preset-row__desc {
   font-size: 11.5px;
   color: var(--ink-secondary);
-  line-height: 1.4;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .goal-textarea {
@@ -522,23 +554,24 @@ function formatCheckpointTime(ts: number): string {
 }
 
 .fault-btn-row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 5px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .fault-trigger-btn {
+  flex: 1 1 82px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  height: 28px;
-  padding: 0 5px;
+  height: 29px;
+  padding: 0 7px;
   border-radius: var(--radius-control);
-  border: 1px solid rgba(199, 132, 64, 0.35);
-  background-color: rgba(199, 132, 64, 0.1);
-  color: #df9d58;
-  font-size: 11px;
+  border: 1px solid rgba(199, 132, 64, 0.38);
+  background-color: rgba(199, 132, 64, 0.11);
+  color: #e3a35f;
+  font-size: 11.5px;
   font-weight: 500;
   white-space: nowrap;
   transition:

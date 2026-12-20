@@ -774,6 +774,7 @@ function formatContextWindow(tokens?: number): string {
 .scheduler-lab {
   display: grid;
   grid-template-columns: 320px minmax(0, 1fr) 330px;
+  grid-template-rows: minmax(0, 1fr);
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -784,8 +785,11 @@ function formatContextWindow(tokens?: number): string {
 .sched-rail {
   display: flex;
   flex-direction: column;
+  height: 100%;
+  max-height: 100%;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   background-color: var(--bg-panel);
 }
 
@@ -1126,8 +1130,11 @@ function formatContextWindow(tokens?: number): string {
 .sched-center {
   display: flex;
   flex-direction: column;
+  height: 100%;
+  max-height: 100%;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   background-color: var(--bg-canvas);
 }
 
@@ -1450,7 +1457,15 @@ function formatContextWindow(tokens?: number): string {
 @media (max-width: 960px) {
   .scheduler-lab {
     grid-template-columns: 1fr;
+    grid-template-rows: auto;
     height: auto;
+    overflow: visible;
+  }
+
+  .sched-rail,
+  .sched-center {
+    height: auto;
+    max-height: none;
     overflow: visible;
   }
 

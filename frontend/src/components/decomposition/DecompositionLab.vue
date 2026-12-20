@@ -866,6 +866,7 @@ function goToScheduler() {
 .decomp-lab {
   display: grid;
   grid-template-columns: 310px minmax(0, 1fr) 370px;
+  grid-template-rows: minmax(0, 1fr);
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -876,8 +877,11 @@ function goToScheduler() {
 .decomp-rail {
   display: flex;
   flex-direction: column;
+  height: 100%;
+  max-height: 100%;
   min-height: 0;
   min-width: 0;
+  overflow: hidden;
   background-color: var(--bg-panel);
 }
 
@@ -1024,8 +1028,11 @@ function goToScheduler() {
 .decomp-center {
   display: flex;
   flex-direction: column;
+  height: 100%;
+  max-height: 100%;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   background-color: var(--bg-canvas);
 }
 
@@ -1403,7 +1410,15 @@ function goToScheduler() {
 @media (max-width: 960px) {
   .decomp-lab {
     grid-template-columns: 1fr;
+    grid-template-rows: auto;
     height: auto;
+    overflow: visible;
+  }
+
+  .decomp-rail,
+  .decomp-center {
+    height: auto;
+    max-height: none;
     overflow: visible;
   }
 

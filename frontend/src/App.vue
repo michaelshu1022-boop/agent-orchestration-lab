@@ -1,23 +1,61 @@
 <script setup lang="ts">
-import { provide } from 'vue'
+import { defineAsyncComponent, provide, ref, watch } from 'vue'
 import { LAB_STORE_KEY, PERSISTENT_STORE_KEY } from '@/contracts'
 import { createLabStore } from '@/stores/labStore'
 import { createPersistentStore } from '@/stores/persistentStore'
 import AppHeader from '@/components/shell/AppHeader.vue'
-import SettingsDrawer from '@/components/shell/SettingsDrawer.vue'
-import ArchitectureStudio from '@/components/architecture/ArchitectureStudio.vue'
-import DecompositionLab from '@/components/decomposition/DecompositionLab.vue'
-import SchedulerLab from '@/components/scheduler/SchedulerLab.vue'
-import ExecutionVisualizer from '@/components/execution/ExecutionVisualizer.vue'
-import EvaluationLab from '@/components/evaluation/EvaluationLab.vue'
-import PersistentExecutionLab from '@/components/persistent/PersistentExecutionLab.vue'
-import LearningMode from '@/components/learning/LearningMode.vue'
-import InspectorDrawer from '@/components/inspector/InspectorDrawer.vue'
+
+const ArchitectureStudio = defineAsyncComponent(
+  () => import('@/components/architecture/ArchitectureStudio.vue')
+)
+const DecompositionLab = defineAsyncComponent(
+  () => import('@/components/decomposition/DecompositionLab.vue')
+)
+const SchedulerLab = defineAsyncComponent(
+  () => import('@/components/scheduler/SchedulerLab.vue')
+)
+const ExecutionVisualizer = defineAsyncComponent(
+  () => import('@/components/execution/ExecutionVisualizer.vue')
+)
+const EvaluationLab = defineAsyncComponent(
+  () => import('@/components/evaluation/EvaluationLab.vue')
+)
+const PersistentExecutionLab = defineAsyncComponent(
+  () => import('@/components/persistent/PersistentExecutionLab.vue')
+)
+const LearningMode = defineAsyncComponent(
+  () => import('@/components/learning/LearningMode.vue')
+)
+const InspectorDrawer = defineAsyncComponent(
+  () => import('@/components/inspector/InspectorDrawer.vue')
+)
+const SettingsDrawer = defineAsyncComponent(
+  () => import('@/components/shell/SettingsDrawer.vue')
+)
 
 const store = createLabStore()
 const persistentStore = createPersistentStore(store)
 provide(LAB_STORE_KEY, store)
 provide(PERSISTENT_STORE_KEY, persistentStore)
+
+const inspectorLoaded = ref(false)
+const settingsLoaded = ref(false)
+
+watch(
+  () => store.inspectorOpen,
+  (isOpen) => {
+    if (isOpen) inspectorLoaded.value = true
+  },
+  { immediate: true }
+)
+
+watch(
+  () => store.settingsOpen,
+  (isOpen) => {
+    if (isOpen) settingsLoaded.value = true
+  },
+  { immediate: true }
+)
 </script>
 
 <template>
@@ -34,8 +72,8 @@ provide(PERSISTENT_STORE_KEY, persistentStore)
       <LearningMode v-else-if="store.activeModule === 'learning'" />
     </main>
 
-    <InspectorDrawer />
-    <SettingsDrawer />
+    <InspectorDrawer v-if="inspectorLoaded" />
+    <SettingsDrawer v-if="settingsLoaded" />
   </div>
 </template>
 

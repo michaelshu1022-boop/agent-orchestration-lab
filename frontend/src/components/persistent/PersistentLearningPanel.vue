@@ -295,8 +295,10 @@ async function copyCode() {
 <style scoped>
 .learning-panel {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  padding-bottom: 18px;
 }
 
 .stage-selector {

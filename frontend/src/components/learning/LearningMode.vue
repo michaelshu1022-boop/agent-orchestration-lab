@@ -227,16 +227,20 @@ function enterFreeExperiment() {
 .learning-layout {
   display: grid;
   grid-template-columns: 360px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   height: 100%;
   min-height: 0;
+  overflow: hidden;
   background-color: var(--bg-canvas);
 }
 
 .mission-rail {
   display: flex;
   flex-direction: column;
+  height: 100%;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   background-color: var(--bg-panel);
   border-right: 1px solid var(--border-subtle);
 }
@@ -381,8 +385,10 @@ function enterFreeExperiment() {
 .mission-workspace {
   display: flex;
   flex-direction: column;
+  height: 100%;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   background-color: var(--bg-canvas);
 }
 

@@ -1128,16 +1128,20 @@ onUnmounted(() => {
 .arch-studio {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 400px;
+  grid-template-rows: minmax(0, 1fr);
   height: 100%;
   min-height: 0;
+  overflow: hidden;
   background-color: var(--bg-canvas);
 }
 
 .arch-main {
   display: flex;
   flex-direction: column;
+  height: 100%;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   border-right: 1px solid var(--border-subtle);
 }
 
@@ -1434,8 +1438,10 @@ onUnmounted(() => {
 .arch-inspector {
   display: flex;
   flex-direction: column;
+  height: 100%;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   background-color: var(--bg-panel);
 }
 

@@ -198,7 +198,8 @@ watch(
       if (activeTab.value === 'source') viewedSource.value = true
       checkInspectorMission()
     }
-  }
+  },
+  { immediate: true }
 )
 
 async function copyCurrentSource() {

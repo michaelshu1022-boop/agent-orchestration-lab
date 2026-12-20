@@ -772,6 +772,7 @@ onUnmounted(() => {
 .eval-lab {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 410px;
+  grid-template-rows: minmax(0, 1fr);
   flex: 1;
   min-height: 0;
   width: 100%;
@@ -784,6 +785,9 @@ onUnmounted(() => {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
   border-right: 1px solid var(--border-subtle);
   background-color: var(--bg-panel);
 }
@@ -793,6 +797,9 @@ onUnmounted(() => {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
   background-color: var(--bg-panel);
 }
 

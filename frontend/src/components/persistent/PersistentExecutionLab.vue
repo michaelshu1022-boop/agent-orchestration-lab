@@ -837,12 +837,15 @@ function toggleRightSubtaskStatus(sub: PersistentSubtask) {
   min-height: 0;
   display: grid;
   grid-template-columns: 310px minmax(0, 1fr) 360px;
+  grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
 }
 
 .persistent-center {
   display: flex;
   flex-direction: column;
+  height: 100%;
+  max-height: 100%;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -851,7 +854,7 @@ function toggleRightSubtaskStatus(sub: PersistentSubtask) {
 
 .timeline-pane {
   flex: 1;
-  min-height: 0;
+  min-height: 150px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -859,8 +862,10 @@ function toggleRightSubtaskStatus(sub: PersistentSubtask) {
 
 .timeline-list {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  padding-bottom: 12px;
 }
 
 .timeline-row {
@@ -994,13 +999,14 @@ function toggleRightSubtaskStatus(sub: PersistentSubtask) {
 
 /* Bottom Logs Panel */
 .logs-pane {
-  height: 170px;
-  min-height: 150px;
+  height: 150px;
+  min-height: 130px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   background-color: var(--bg-well);
   border-top: 1px solid var(--border-subtle);
+  overflow: hidden;
 }
 
 .logs-header {
@@ -1124,8 +1130,11 @@ function toggleRightSubtaskStatus(sub: PersistentSubtask) {
 .persistent-right {
   display: flex;
   flex-direction: column;
+  height: 100%;
+  max-height: 100%;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   background-color: var(--bg-panel);
   border-left: 1px solid var(--border-subtle);
 }
@@ -1168,8 +1177,10 @@ function toggleRightSubtaskStatus(sub: PersistentSubtask) {
 
 .right-body {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  padding-bottom: 18px;
 }
 
 .detail-section {
@@ -1549,6 +1560,13 @@ function toggleRightSubtaskStatus(sub: PersistentSubtask) {
 
   .exit-reason-text {
     max-width: 180px;
+  }
+}
+
+@media (max-height: 840px) {
+  .logs-pane {
+    height: 126px;
+    min-height: 112px;
   }
 }
 </style>
