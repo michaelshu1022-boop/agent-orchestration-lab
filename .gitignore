@@ -17,6 +17,10 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 *.egg-info/
+*.db
+*.sqlite
+*.sqlite3
+backend/data/
 
 # env / secrets
 .env

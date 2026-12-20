@@ -11,6 +11,7 @@ const MODULES: Array<{ id: AppModuleId; label: string }> = [
   { id: 'scheduler', label: '智能调度' },
   { id: 'execution', label: '执行可视化' },
   { id: 'evaluation', label: '结果评估' },
+  { id: 'persistent', label: '持续执行' },
   { id: 'learning', label: '学习模式' },
 ]
 
@@ -311,25 +312,34 @@ const totalMissions = computed(() => store.missions.length)
   color: var(--ink-primary);
 }
 
-@media (max-width: 1360px) {
+@media (max-width: 1380px) {
   .app-header {
-    gap: 10px;
-    padding: 0 12px;
+    gap: 8px;
+    padding: 0 10px;
+  }
+
+  .brand-name {
+    font-size: 13px;
+  }
+
+  .header-nav {
+    gap: 2px;
   }
 
   .nav-tab {
-    padding: 0 9px;
+    padding: 0 8px;
     font-size: 12.5px;
   }
 
   .header-controls {
-    gap: 6px;
+    gap: 5px;
   }
 
   .progress-pill,
   .mode-badge,
   .header-action {
-    padding: 0 8px;
+    padding: 0 7px;
+    font-size: 11.5px;
   }
 }
 

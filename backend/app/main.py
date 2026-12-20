@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.mock.planner import decompose_goal_async
 from app.mock.presets import get_presets
+from app.persistent.router import router as persistent_router
 from app.providers.registry import (
     get_active_mode,
     get_default_agents,
@@ -38,6 +39,7 @@ app.add_middleware(
 )
 
 app.include_router(ws_router)
+app.include_router(persistent_router)
 
 
 @app.get("/api/health", response_model=HealthResponse)

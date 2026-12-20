@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { provide } from 'vue'
-import { LAB_STORE_KEY } from '@/contracts'
+import { LAB_STORE_KEY, PERSISTENT_STORE_KEY } from '@/contracts'
 import { createLabStore } from '@/stores/labStore'
+import { createPersistentStore } from '@/stores/persistentStore'
 import AppHeader from '@/components/shell/AppHeader.vue'
 import SettingsDrawer from '@/components/shell/SettingsDrawer.vue'
 import ArchitectureStudio from '@/components/architecture/ArchitectureStudio.vue'
@@ -9,11 +10,14 @@ import DecompositionLab from '@/components/decomposition/DecompositionLab.vue'
 import SchedulerLab from '@/components/scheduler/SchedulerLab.vue'
 import ExecutionVisualizer from '@/components/execution/ExecutionVisualizer.vue'
 import EvaluationLab from '@/components/evaluation/EvaluationLab.vue'
+import PersistentExecutionLab from '@/components/persistent/PersistentExecutionLab.vue'
 import LearningMode from '@/components/learning/LearningMode.vue'
 import InspectorDrawer from '@/components/inspector/InspectorDrawer.vue'
 
 const store = createLabStore()
+const persistentStore = createPersistentStore(store)
 provide(LAB_STORE_KEY, store)
+provide(PERSISTENT_STORE_KEY, persistentStore)
 </script>
 
 <template>
@@ -26,6 +30,7 @@ provide(LAB_STORE_KEY, store)
       <SchedulerLab v-else-if="store.activeModule === 'scheduler'" />
       <ExecutionVisualizer v-else-if="store.activeModule === 'execution'" />
       <EvaluationLab v-else-if="store.activeModule === 'evaluation'" />
+      <PersistentExecutionLab v-else-if="store.activeModule === 'persistent'" />
       <LearningMode v-else-if="store.activeModule === 'learning'" />
     </main>
 

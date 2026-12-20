@@ -2,7 +2,7 @@
 
 面向 **LLM-Powered Task Orchestration** 的交互式 Web 学习与实验平台。通过可视化、可操作、真实运行的编排引擎，帮助学习者直观理解复杂任务如何经过 **Planner → Router → Scheduler → Worker(s) → Aggregator → Evaluator（含 Replan 闭环）** 协同完成。
 
-> 默认开箱即用：内置确定性浏览器 **Mock Engine**，无需配置后端或任何 API Key 即可完整体验 6 个实验模块；同时支持连接本地 **FastAPI + LangGraph** 后端与 OpenAI 兼容多模型路由。
+> 默认开箱即用：内置确定性浏览器 **Mock Engine**，无需配置后端或任何 API Key 即可完整体验 7 个实验模块；同时支持连接本地 **FastAPI + LangGraph** 后端与 OpenAI 兼容多模型路由。
 
 ---
 
@@ -18,7 +18,13 @@
    - 统一事件流驱动只读 DAG 与 GSAP 任务包沿边流动动画；实时统计完成数、失败数、最大并行度、Token 用量、耗时与估算成本；点击任意事件或节点查看完整输入输出与模型详情。
 5. **结果评估实验室（Aggregation & Evaluation Lab）**
    - 展示 Aggregator 按拓扑顺序合并分支产出的过程，以及 Evaluator 四维度（完整性、一致性、目标覆盖度、结构格式）逐项评分；内置 **失败注入实验**、**动态插入任务** 与一键复现 **「评估失败 → 重规划 → 复评通过」** 预设（固定 `seed=77`）。
-6. **学习模式与检查抽屉（Guided Learning Mode & Inspector）**
+6. **持续执行实验室（Persistent Execution Lab）**
+   - 模拟 AI Agent 围绕长期目标执行 **Goal → Planning → Execution → Verification → Reflection → Replanning → Execution** 持续闭环，协作角色涵盖 **Planner、Executor、Evaluator、Memory、Checkpoint、Loop Controller**。
+   - **明确退出边界（非无限循环）**：Loop Controller 在每轮前后严格校验 `completed`、`max_iterations`、`budget_exhausted`、`timeout` 与 `user_terminated`。
+   - **3 个内置实验**：1) 自动开发 Vue 项目并持续测试修复（`vue-auto-dev`）、2) 全球宏观经济数据持续补充与研报生成（`macro-econ-research`）、3) 复杂任务故障根因分析、重规划与检查点恢复（`failure-recovery-replan`）。
+   - **持久化与故障恢复**：前端通过 `localStorage`（`aol-v1-persistent-state`）跨刷新保存任务与检查点，后端通过 SQLite（`backend/app/persistent/store.py`）持久化运行状态与 Checkpoint，并通过 `/ws/persistent` 实时推送事件。
+   - **人工介入（Human-in-the-Loop）**：支持中/高风险关键操作审批或拒绝、运行中动态增删/修改计划、向 Memory 注入人工指导、手动触发故障恢复、从任意历史 Checkpoint 恢复以及强制终止。
+7. **学习模式与检查抽屉（Guided Learning Mode & Inspector）**
    - 10 个基于真实运行事件判定的循序渐进学习任务，进度与最近计划自动保存至浏览器 `localStorage`；检查抽屉支持按组件过滤运行日志并与真实后端源码对照。
 
 ---
@@ -32,11 +38,12 @@ agent-orchestration-lab/
 │       ├── contracts/      # 统一协议类型与 OrchestrationEngine 接口
 │       ├── engine/         # 浏览器 Mock Engine、Live WebSocket Client、路由与预设
 │       ├── stores/         # Vue 组合式共享状态（含 localStorage 持久化）
-│       └── components/     # 6 大模块、DAG 画布、外壳、检查与设置抽屉
+│       └── components/     # 7 大模块、DAG 画布、持续执行状态机、外壳、检查与设置抽屉
 ├── backend/                # Python 3.13 + FastAPI + LangGraph + Pydantic v2（uv 管理）
 │   ├── app/
 │   │   ├── main.py         # REST API (/api/health, /api/decompose, /api/models, /api/presets)
 │   │   ├── ws.py           # WebSocket 控制会话 (/ws/run)
+│   │   ├── persistent/     # 持续执行实验室：LangGraph 循环、SQLite Checkpoint、/ws/persistent
 │   │   ├── schemas.py      # Pydantic v2 统一协议模型与 DAG 校验
 │   │   ├── graph/          # LangGraph StateGraph 与并发调度器
 │   │   ├── providers/      # OpenAI 兼容多模型路由与环境变量 Key 读取

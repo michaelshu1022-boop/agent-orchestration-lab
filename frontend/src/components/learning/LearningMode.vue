@@ -22,6 +22,7 @@ const MODULE_LABELS: Record<AppModuleId, string> = {
   scheduler: '智能调度',
   execution: '执行可视化',
   evaluation: '结果评估',
+  persistent: '持续执行',
   learning: '检查抽屉',
 }
 

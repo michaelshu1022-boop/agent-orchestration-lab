@@ -20,6 +20,7 @@ export type AppModuleId =
   | 'scheduler'
   | 'execution'
   | 'evaluation'
+  | 'persistent'
   | 'learning'
 
 export type RunStatus = 'idle' | 'running' | 'paused' | 'completed' | 'failed'
