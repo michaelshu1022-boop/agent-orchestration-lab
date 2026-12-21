@@ -278,11 +278,13 @@ onUnmounted(() => {
           <LabButton
             variant="primary"
             size="sm"
+            title="载入「评估失败 → 重规划 → 复评通过」预设并运行"
             data-testid="load-replan-preset-btn"
             @click="runReplanPreset"
           >
             <RefreshCw :size="13" />
-            <span>载入「评估失败 → 重规划 → 复评通过」预设并运行</span>
+            <span class="replan-label-full">载入「评估失败 → 重规划 → 复评通过」预设并运行</span>
+            <span class="replan-label-short">评估失败 → 重规划预设</span>
           </LabButton>
 
           <LabButton
@@ -293,7 +295,8 @@ onUnmounted(() => {
             @click="store.startRun()"
           >
             <Play :size="13" />
-            <span>运行当前方案</span>
+            <span class="run-label-full">运行当前方案</span>
+            <span class="run-label-short">运行</span>
           </LabButton>
 
           <LabButton
@@ -1457,6 +1460,29 @@ onUnmounted(() => {
   line-height: 1.45;
   color: var(--ink-secondary);
   padding-left: 19px;
+}
+
+.replan-label-short,
+.run-label-short {
+  display: none;
+}
+
+@media (max-width: 1420px) {
+  .replan-label-full,
+  .run-label-full {
+    display: none;
+  }
+
+  .replan-label-short,
+  .run-label-short {
+    display: inline;
+  }
+}
+
+@media (max-width: 1360px) {
+  .eval-lab {
+    grid-template-columns: minmax(0, 1fr) 368px;
+  }
 }
 
 @media (max-width: 1180px) {

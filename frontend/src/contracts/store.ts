@@ -15,6 +15,11 @@ import type {
 } from './protocol'
 
 export type AppModuleId =
+  | 'dashboard'
+  | 'arena'
+  | 'strategy'
+  | 'workshop'
+  | 'discovery'
   | 'architecture'
   | 'decomposition'
   | 'scheduler'

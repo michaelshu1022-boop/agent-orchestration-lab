@@ -223,38 +223,40 @@ const completedStagesInCurrentRound = computed(() => {
 
 function stageStrokeColor(stage: PersistentStage): string {
   if (pStore.currentStage === stage) {
-    if (pStore.status === 'recovering') return '#C78440'
-    if (pStore.status === 'awaiting_approval') return '#B88E4A'
-    if (pStore.status === 'completed') return '#49946F'
+    if (pStore.status === 'recovering') return 'var(--status-retrying)'
+    if (pStore.status === 'awaiting_approval') return 'var(--status-waiting)'
+    if (pStore.status === 'completed') return 'var(--status-completed)'
     if (pStore.status === 'failed' || pStore.status === 'user_terminated') {
-      return '#C2585D'
+      return 'var(--status-failed)'
     }
-    return '#5CA4C9'
+    return 'var(--accent-highlight)'
   }
-  if (pStore.selectedStage === stage) return '#5CA4C9'
-  if (completedStagesInCurrentRound.value.has(stage)) return '#49946F'
-  return '#2C3444'
+  if (pStore.selectedStage === stage) return 'var(--accent-highlight)'
+  if (completedStagesInCurrentRound.value.has(stage)) return 'var(--status-completed)'
+  return 'var(--border-active)'
 }
 
 function stageFillColor(stage: PersistentStage): string {
   if (pStore.currentStage === stage) {
-    if (pStore.status === 'recovering') return 'rgba(199, 132, 64, 0.16)'
-    if (pStore.status === 'awaiting_approval') return 'rgba(184, 142, 74, 0.14)'
-    if (pStore.status === 'completed') return 'rgba(73, 148, 111, 0.14)'
-    return 'rgba(59, 130, 166, 0.18)'
+    if (pStore.status === 'recovering') return 'var(--status-retrying-tint)'
+    if (pStore.status === 'awaiting_approval') return 'var(--status-waiting-tint)'
+    if (pStore.status === 'completed') return 'var(--status-completed-tint)'
+    return 'var(--accent-tint)'
   }
-  if (pStore.selectedStage === stage) return '#1B222E'
-  return '#171B24'
+  if (pStore.selectedStage === stage) return 'var(--bg-active)'
+  return 'var(--bg-surface)'
 }
 
 function edgeStrokeColor(edge: StageEdgeDef): string {
   if (edge.id === activeEdgeId.value && (isAnimActive.value || isAnimPaused.value)) {
-    return pStore.status === 'recovering' ? '#C78440' : '#5CA4C9'
+    return pStore.status === 'recovering'
+      ? 'var(--status-retrying)'
+      : 'var(--accent-highlight)'
   }
   if (pStore.status === 'completed' && !edge.isLoopReturn) {
-    return '#49946F'
+    return 'var(--status-completed)'
   }
-  return '#364054'
+  return 'var(--border-active)'
 }
 
 // ---------------------------------------------------------------------------
@@ -416,7 +418,7 @@ onUnmounted(() => {
             markerHeight="6"
             orient="auto"
           >
-            <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#364054" />
+            <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--border-active)" />
           </marker>
           <marker
             :id="arrowActiveId"
@@ -427,7 +429,7 @@ onUnmounted(() => {
             markerHeight="6.5"
             orient="auto"
           >
-            <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#5CA4C9" />
+            <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--accent-highlight)" />
           </marker>
           <marker
             :id="arrowWarnId"
@@ -438,7 +440,7 @@ onUnmounted(() => {
             markerHeight="6.5"
             orient="auto"
           >
-            <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#C78440" />
+            <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--status-retrying)" />
           </marker>
           <marker
             :id="arrowDoneId"
@@ -449,7 +451,7 @@ onUnmounted(() => {
             markerHeight="6"
             orient="auto"
           >
-            <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#49946F" />
+            <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--status-completed)" />
           </marker>
         </defs>
 
@@ -460,15 +462,16 @@ onUnmounted(() => {
           width="476"
           height="190"
           rx="6"
-          fill="rgba(17, 20, 27, 0.55)"
-          stroke="#242A36"
+          fill="var(--bg-panel)"
+          fill-opacity="0.65"
+          stroke="var(--border-subtle)"
           stroke-width="1"
           stroke-dasharray="4 4"
         />
         <text
           x="172"
           y="194"
-          fill="#667185"
+          fill="var(--ink-muted)"
           font-size="9.5"
           font-family="var(--font-mono)"
         >
@@ -503,7 +506,7 @@ onUnmounted(() => {
           <path
             d="M 624 50 L 664 50"
             fill="none"
-            :stroke="pStore.status === 'completed' ? '#49946F' : '#2C3444'"
+            :stroke="pStore.status === 'completed' ? 'var(--status-completed)' : 'var(--border-active)'"
             stroke-width="1.5"
             :marker-end="`url(#${pStore.status === 'completed' ? arrowDoneId : arrowDefaultId})`"
           />
@@ -511,7 +514,7 @@ onUnmounted(() => {
             x="644"
             y="42"
             text-anchor="middle"
-            :fill="pStore.status === 'completed' ? '#49946F' : '#667185'"
+            :fill="pStore.status === 'completed' ? 'var(--status-completed)' : 'var(--ink-muted)'"
             font-size="9.5"
             font-family="var(--font-mono)"
           >
@@ -525,8 +528,8 @@ onUnmounted(() => {
           cx="-20"
           cy="-20"
           r="4.2"
-          :fill="pStore.status === 'recovering' ? '#C78440' : '#5CA4C9'"
-          stroke="#0B0D11"
+          :fill="pStore.status === 'recovering' ? 'var(--status-retrying)' : 'var(--accent-highlight)'"
+          stroke="var(--bg-surface)"
           stroke-width="1.4"
           opacity="0"
           pointer-events="none"
@@ -571,7 +574,7 @@ onUnmounted(() => {
                 :height="node.h + 2"
                 rx="6.5"
                 fill="none"
-                :stroke="pStore.status === 'recovering' ? '#C78440' : '#5CA4C9'"
+                :stroke="pStore.status === 'recovering' ? 'var(--status-retrying)' : 'var(--accent-highlight)'"
                 stroke-width="1.5"
                 stroke-dasharray="7 7"
                 pointer-events="none"
@@ -587,7 +590,7 @@ onUnmounted(() => {
               <text
                 x="11"
                 y="19"
-                fill="#9AA4B5"
+                fill="var(--ink-secondary)"
                 font-size="10"
                 font-weight="600"
                 font-family="var(--font-mono)"
@@ -597,7 +600,7 @@ onUnmounted(() => {
               <text
                 x="11"
                 y="36"
-                fill="#ECEFF4"
+                fill="var(--ink-primary)"
                 font-size="12"
                 font-weight="600"
                 font-family="var(--font-sans)"
@@ -607,7 +610,7 @@ onUnmounted(() => {
               <text
                 x="11"
                 y="49"
-                :fill="pStore.currentStage === node.id ? '#5CA4C9' : '#667185'"
+                :fill="pStore.currentStage === node.id ? 'var(--accent-highlight)' : 'var(--ink-muted)'"
                 font-size="9.5"
                 font-family="var(--font-mono)"
               >
@@ -633,16 +636,16 @@ onUnmounted(() => {
               :fill="
                 activeRoleSet.has(chip.id)
                   ? chip.id === 'checkpoint' && pStore.status === 'recovering'
-                    ? 'rgba(199, 132, 64, 0.16)'
-                    : 'rgba(59, 130, 166, 0.16)'
-                  : '#11141B'
+                    ? 'var(--status-retrying-tint)'
+                    : 'var(--accent-tint)'
+                  : 'var(--bg-surface)'
               "
               :stroke="
                 activeRoleSet.has(chip.id)
                   ? chip.id === 'checkpoint' && pStore.status === 'recovering'
-                    ? '#C78440'
-                    : '#5CA4C9'
-                  : '#242A36'
+                    ? 'var(--status-retrying)'
+                    : 'var(--accent-highlight)'
+                  : 'var(--border-subtle)'
               "
               stroke-width="1"
             />
@@ -653,15 +656,15 @@ onUnmounted(() => {
               :fill="
                 activeRoleSet.has(chip.id)
                   ? chip.id === 'checkpoint' && pStore.status === 'recovering'
-                    ? '#C78440'
-                    : '#5CA4C9'
-                  : '#4A5468'
+                    ? 'var(--status-retrying)'
+                    : 'var(--accent-highlight)'
+                  : 'var(--ink-muted)'
               "
             />
             <text
               x="18"
               y="15.5"
-              :fill="activeRoleSet.has(chip.id) ? '#ECEFF4' : '#9AA4B5'"
+              :fill="activeRoleSet.has(chip.id) ? 'var(--ink-primary)' : 'var(--ink-secondary)'"
               font-size="10"
               font-family="var(--font-mono)"
             >
@@ -757,11 +760,11 @@ onUnmounted(() => {
 }
 
 .psm-node:hover rect:first-child {
-  stroke: #5ca4c9;
+  stroke: var(--accent-highlight);
 }
 
 .psm-node:focus-visible rect:first-child {
-  stroke: #5ca4c9;
+  stroke: var(--accent-highlight);
   stroke-width: 2;
 }
 </style>

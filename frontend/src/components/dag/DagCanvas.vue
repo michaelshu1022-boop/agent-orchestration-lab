@@ -161,43 +161,43 @@ const STATUS_META: Record<
 > = {
   pending: {
     label: '待调度',
-    color: '#7A8599',
-    tint: 'rgba(122, 133, 153, 0.12)',
+    color: 'var(--status-pending)',
+    tint: 'var(--status-pending-tint)',
   },
   waiting: {
     label: '等待依赖',
-    color: '#B88E4A',
-    tint: 'rgba(184, 142, 74, 0.14)',
+    color: 'var(--status-waiting)',
+    tint: 'var(--status-waiting-tint)',
   },
   ready: {
     label: '已就绪',
-    color: '#4F919E',
-    tint: 'rgba(79, 145, 158, 0.14)',
+    color: 'var(--status-ready)',
+    tint: 'var(--status-ready-tint)',
   },
   running: {
     label: '执行中',
-    color: '#4C98BF',
-    tint: 'rgba(76, 152, 191, 0.16)',
+    color: 'var(--status-running)',
+    tint: 'var(--status-running-tint)',
   },
   completed: {
     label: '已完成',
-    color: '#49946F',
-    tint: 'rgba(73, 148, 111, 0.14)',
+    color: 'var(--status-completed)',
+    tint: 'var(--status-completed-tint)',
   },
   failed: {
     label: '已失败',
-    color: '#C2585D',
-    tint: 'rgba(194, 88, 93, 0.15)',
+    color: 'var(--status-failed)',
+    tint: 'var(--status-failed-tint)',
   },
   retrying: {
     label: '重试中',
-    color: '#C78440',
-    tint: 'rgba(199, 132, 64, 0.15)',
+    color: 'var(--status-retrying)',
+    tint: 'var(--status-retrying-tint)',
   },
   skipped: {
     label: '已跳过',
-    color: '#5E6676',
-    tint: 'rgba(94, 102, 118, 0.12)',
+    color: 'var(--status-skipped)',
+    tint: 'var(--status-skipped-tint)',
   },
 }
 
@@ -273,17 +273,17 @@ const renderedEdges = computed<RenderedEdge[]>(() => {
       const hasPacket = activePacketEdgeSet.value.has(key)
 
       let visualState: RenderedEdge['visualState'] = 'idle'
-      let stroke = '#364054'
+      let stroke = 'var(--border-active)'
       let markerId = arrowIdleId
       let dashed = false
 
       if (inCycle) {
         visualState = 'cycle'
-        stroke = '#C2585D'
+        stroke = 'var(--status-failed)'
         markerId = arrowDangerId
       } else if (selected) {
         visualState = 'selected'
-        stroke = '#C2585D'
+        stroke = 'var(--status-failed)'
         markerId = arrowDangerId
       } else if (
         hasPacket ||
@@ -291,15 +291,15 @@ const renderedEdges = computed<RenderedEdge[]>(() => {
           (toStatus === 'running' || toStatus === 'ready' || toStatus === 'retrying'))
       ) {
         visualState = 'active'
-        stroke = '#5CA4C9'
+        stroke = 'var(--accent-highlight)'
         markerId = arrowActiveId
       } else if (fromStatus === 'completed' && toStatus === 'completed') {
         visualState = 'completed'
-        stroke = '#49946F'
+        stroke = 'var(--status-completed)'
         markerId = arrowCompletedId
       } else if (toStatus === 'waiting' && toWaiting.includes(dep)) {
         visualState = 'waiting'
-        stroke = '#B88E4A'
+        stroke = 'var(--status-waiting)'
         markerId = arrowWaitingId
         dashed = true
       }
@@ -1037,9 +1037,9 @@ onUnmounted(() => {
 const zoomPercent = computed(() => Math.round(viewport.scale * 100))
 
 function getPacketFill(status?: DagPacket['status']): string {
-  if (status === 'retry') return '#C78440'
-  if (status === 'complete') return '#49946F'
-  return '#5CA4C9'
+  if (status === 'retry') return 'var(--status-retrying)'
+  if (status === 'complete') return 'var(--status-completed)'
+  return 'var(--accent-highlight)'
 }
 </script>
 
@@ -1159,7 +1159,7 @@ function getPacketFill(status?: DagPacket['status']): string {
           patternUnits="userSpaceOnUse"
           :patternTransform="`translate(${viewport.x} ${viewport.y}) scale(${viewport.scale})`"
         >
-          <circle cx="12" cy="12" r="1" fill="#1B202C" />
+          <circle cx="12" cy="12" r="1" fill="var(--grid-dot)" />
         </pattern>
 
         <!-- Clean triangular arrowheads -->
@@ -1172,7 +1172,7 @@ function getPacketFill(status?: DagPacket['status']): string {
           markerHeight="6.5"
           orient="auto"
         >
-          <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#364054" />
+          <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--border-active)" />
         </marker>
         <marker
           :id="arrowActiveId"
@@ -1183,7 +1183,7 @@ function getPacketFill(status?: DagPacket['status']): string {
           markerHeight="6.5"
           orient="auto"
         >
-          <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#5CA4C9" />
+          <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--accent-highlight)" />
         </marker>
         <marker
           :id="arrowCompletedId"
@@ -1194,7 +1194,7 @@ function getPacketFill(status?: DagPacket['status']): string {
           markerHeight="6.5"
           orient="auto"
         >
-          <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#49946F" />
+          <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--status-completed)" />
         </marker>
         <marker
           :id="arrowWaitingId"
@@ -1205,7 +1205,7 @@ function getPacketFill(status?: DagPacket['status']): string {
           markerHeight="6.5"
           orient="auto"
         >
-          <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#B88E4A" />
+          <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--status-waiting)" />
         </marker>
         <marker
           :id="arrowDangerId"
@@ -1216,12 +1216,12 @@ function getPacketFill(status?: DagPacket['status']): string {
           markerHeight="7"
           orient="auto"
         >
-          <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#C2585D" />
+          <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--status-failed)" />
         </marker>
       </defs>
 
-      <!-- Recessed Obsidian Canvas Background with Dot Grid -->
-      <rect width="100%" height="100%" fill="#0B0D11" />
+      <!-- Recessed Canvas Background with Dot Grid -->
+      <rect width="100%" height="100%" fill="var(--bg-canvas)" />
       <rect width="100%" height="100%" :fill="`url(#${gridPatternId})`" />
 
       <!-- Pan & Zoom Viewport Group -->
@@ -1242,15 +1242,16 @@ function getPacketFill(status?: DagPacket['status']): string {
               :width="lane.width"
               :height="lane.height"
               rx="6"
-              :fill="lane.isParallelRunning ? 'rgba(59, 130, 166, 0.06)' : 'rgba(17, 20, 27, 0.52)'"
-              :stroke="lane.isParallelRunning ? 'rgba(92, 164, 201, 0.42)' : '#242A36'"
+              :fill="lane.isParallelRunning ? 'var(--accent-tint)' : 'var(--bg-panel)'"
+              :fill-opacity="lane.isParallelRunning ? 0.65 : 0.6"
+              :stroke="lane.isParallelRunning ? 'var(--accent-border)' : 'var(--border-subtle)'"
               stroke-width="1"
               stroke-dasharray="4 4"
             />
             <text
               x="12"
               y="22"
-              fill="#9AA4B5"
+              fill="var(--ink-secondary)"
               font-size="11"
               font-weight="600"
               font-family="var(--font-mono)"
@@ -1265,10 +1266,10 @@ function getPacketFill(status?: DagPacket['status']): string {
               rx="3"
               :fill="
                 lane.isParallelRunning
-                  ? 'rgba(76, 152, 191, 0.18)'
+                  ? 'var(--status-running-tint)'
                   : lane.parallelCount > 1
-                    ? 'rgba(79, 145, 158, 0.14)'
-                    : 'rgba(122, 133, 153, 0.12)'
+                    ? 'var(--status-ready-tint)'
+                    : 'var(--status-pending-tint)'
               "
             />
             <text
@@ -1277,10 +1278,10 @@ function getPacketFill(status?: DagPacket['status']): string {
               text-anchor="end"
               :fill="
                 lane.isParallelRunning
-                  ? '#5CA4C9'
+                  ? 'var(--status-running)'
                   : lane.parallelCount > 1
-                    ? '#4F919E'
-                    : '#7A8599'
+                    ? 'var(--status-ready)'
+                    : 'var(--status-pending)'
               "
               font-size="10.5"
               font-weight="500"
@@ -1336,7 +1337,7 @@ function getPacketFill(status?: DagPacket['status']): string {
             class="dag-edge-preview"
             :d="connectingPreview.d"
             fill="none"
-            :stroke="connectingPreview.wouldCycle ? '#C2585D' : '#5CA4C9'"
+            :stroke="connectingPreview.wouldCycle ? 'var(--status-failed)' : 'var(--accent-highlight)'"
             stroke-width="2"
             stroke-dasharray="6 4"
             :marker-end="`url(#${connectingPreview.wouldCycle ? arrowDangerId : arrowActiveId})`"
@@ -1354,7 +1355,7 @@ function getPacketFill(status?: DagPacket['status']): string {
             cy="-999"
             r="4.5"
             :fill="getPacketFill(pkt.status)"
-            stroke="#0B0D11"
+            stroke="var(--bg-surface)"
             stroke-width="1.5"
           />
         </g>
@@ -1396,23 +1397,21 @@ function getPacketFill(status?: DagPacket['status']): string {
                 rx="6"
                 :fill="
                   cycleNodeSet.has(task.id)
-                    ? 'rgba(194, 88, 93, 0.14)'
+                    ? 'var(--danger-bg)'
                     : selectedTaskId === task.id
-                      ? '#1C2330'
-                      : getTaskStatus(task.id) === 'running'
-                        ? '#19222D'
-                        : '#171B24'
+                      ? 'var(--bg-active)'
+                      : 'var(--bg-surface)'
                 "
                 :stroke="
                   cycleNodeSet.has(task.id)
-                    ? '#C2585D'
+                    ? 'var(--status-failed)'
                     : selectedTaskId === task.id
-                      ? '#5CA4C9'
+                      ? 'var(--accent-highlight)'
                       : hasRuntimeOverlay()
                         ? getStatusMeta(task.id).color
                         : hoveredNodeId === task.id
-                          ? '#364054'
-                          : '#242A36'
+                          ? 'var(--border-active)'
+                          : 'var(--border-subtle)'
                 "
                 :stroke-width="
                   selectedTaskId === task.id || cycleNodeSet.has(task.id)
@@ -1431,7 +1430,7 @@ function getPacketFill(status?: DagPacket['status']): string {
                 :height="NODE_HEIGHT + 2"
                 rx="6.5"
                 fill="none"
-                stroke="#5CA4C9"
+                stroke="var(--accent-highlight)"
                 stroke-width="1.5"
                 stroke-dasharray="8 8"
                 pointer-events="none"
@@ -1446,10 +1445,10 @@ function getPacketFill(status?: DagPacket['status']): string {
                 rx="2"
                 :fill="
                   cycleNodeSet.has(task.id)
-                    ? '#C2585D'
+                    ? 'var(--status-failed)'
                     : hasRuntimeOverlay()
                       ? getStatusMeta(task.id).color
-                      : '#3B82A6'
+                      : 'var(--accent-primary)'
                 "
               />
 
@@ -1457,7 +1456,7 @@ function getPacketFill(status?: DagPacket['status']): string {
               <text
                 x="12"
                 y="20"
-                fill="#ECEFF4"
+                fill="var(--ink-primary)"
                 font-size="11.5"
                 font-weight="600"
                 font-family="var(--font-mono)"
@@ -1468,7 +1467,7 @@ function getPacketFill(status?: DagPacket['status']): string {
               <text
                 x="44"
                 y="20"
-                fill="#667185"
+                fill="var(--ink-muted)"
                 font-size="10.5"
                 font-weight="500"
                 font-family="var(--font-sans)"
@@ -1620,15 +1619,15 @@ function getPacketFill(status?: DagPacket['status']): string {
                   width="52"
                   height="18"
                   rx="3"
-                  fill="#11141B"
-                  stroke="#242A36"
+                  fill="var(--bg-well)"
+                  stroke="var(--border-subtle)"
                   stroke-width="1"
                 />
                 <text
                   x="26"
                   y="12.5"
                   text-anchor="middle"
-                  fill="#9AA4B5"
+                  fill="var(--ink-secondary)"
                   font-size="10"
                   font-family="var(--font-sans)"
                 >
@@ -1640,7 +1639,7 @@ function getPacketFill(status?: DagPacket['status']): string {
               <text
                 x="12"
                 y="45"
-                fill="#ECEFF4"
+                fill="var(--ink-primary)"
                 font-size="12.5"
                 font-weight="500"
                 font-family="var(--font-sans)"
@@ -1659,14 +1658,15 @@ function getPacketFill(status?: DagPacket['status']): string {
                   width="192"
                   height="19"
                   rx="3"
-                  fill="rgba(184, 142, 74, 0.14)"
-                  stroke="rgba(184, 142, 74, 0.38)"
+                  fill="var(--status-waiting-tint)"
+                  stroke="var(--status-waiting)"
+                  stroke-opacity="0.45"
                   stroke-width="0.9"
                 />
                 <text
                   x="6"
                   y="13"
-                  fill="#D6AC63"
+                  fill="var(--status-waiting)"
                   font-size="10.5"
                   font-family="var(--font-mono)"
                 >
@@ -1681,14 +1681,14 @@ function getPacketFill(status?: DagPacket['status']): string {
                   width="74"
                   height="18"
                   rx="3"
-                  fill="#11141B"
-                  stroke="#242A36"
+                  fill="var(--bg-panel)"
+                  stroke="var(--border-subtle)"
                   stroke-width="0.9"
                 />
                 <text
                   x="6"
                   y="12.5"
-                  fill="#9AA4B5"
+                  fill="var(--ink-secondary)"
                   font-size="10"
                   font-family="var(--font-mono)"
                 >
@@ -1701,14 +1701,14 @@ function getPacketFill(status?: DagPacket['status']): string {
                   width="112"
                   height="18"
                   rx="3"
-                  fill="#0E1117"
-                  stroke="#242A36"
+                  fill="var(--bg-well)"
+                  stroke="var(--border-subtle)"
                   stroke-width="0.9"
                 />
                 <text
                   x="86"
                   y="12.5"
-                  fill="#5CA4C9"
+                  fill="var(--accent-highlight)"
                   font-size="10"
                   font-family="var(--font-mono)"
                 >
@@ -1825,8 +1825,9 @@ function getPacketFill(status?: DagPacket['status']): string {
   gap: 6px;
   padding: 4px;
   border-radius: var(--radius-panel);
-  background-color: rgba(17, 20, 27, 0.92);
+  background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
   pointer-events: auto;
 }
 
@@ -1848,8 +1849,9 @@ function getPacketFill(status?: DagPacket['status']): string {
   gap: 8px;
   padding: 9px 12px;
   border-radius: var(--radius-panel);
-  background-color: rgba(34, 18, 22, 0.96);
+  background-color: var(--bg-surface);
   border: 1px solid var(--danger-border);
+  box-shadow: var(--shadow-float);
   color: var(--danger-ink);
   font-size: 12.5px;
 }
@@ -1902,7 +1904,7 @@ function getPacketFill(status?: DagPacket['status']): string {
 }
 
 .dag-edge-group:hover .dag-edge-line {
-  stroke: #5ca4c9;
+  stroke: var(--accent-highlight);
   stroke-width: 2.2;
 }
 
@@ -1916,13 +1918,13 @@ function getPacketFill(status?: DagPacket['status']): string {
 }
 
 .dag-node:focus-visible .dag-node__body {
-  stroke: #5ca4c9;
+  stroke: var(--accent-highlight);
   stroke-width: 2;
 }
 
 .dag-port {
-  fill: #11141b;
-  stroke: #364054;
+  fill: var(--bg-surface);
+  stroke: var(--border-active);
   stroke-width: 1.5;
   transition:
     stroke 120ms ease,
@@ -1935,18 +1937,18 @@ function getPacketFill(status?: DagPacket['status']): string {
 
 .dag-port-group:hover .dag-port--out.is-editable,
 .dag-port--out.is-dragging-source {
-  stroke: #5ca4c9;
-  fill: #3b82a6;
+  stroke: var(--accent-highlight);
+  fill: var(--accent-primary);
 }
 
 .dag-port--in.is-active-target {
-  stroke: #5ca4c9;
-  fill: #5ca4c9;
+  stroke: var(--accent-highlight);
+  fill: var(--accent-highlight);
 }
 
 .dag-port--in.is-cycle-target {
-  stroke: #c2585d;
-  fill: #c2585d;
+  stroke: var(--status-failed);
+  fill: var(--status-failed);
 }
 
 .dag-port-hit {

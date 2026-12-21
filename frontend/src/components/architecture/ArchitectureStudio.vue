@@ -575,7 +575,7 @@ onUnmounted(() => {
               height="24"
               patternUnits="userSpaceOnUse"
             >
-              <circle cx="12" cy="12" r="1" fill="#1B202C" />
+              <circle cx="12" cy="12" r="1" fill="var(--grid-dot)" />
             </pattern>
             <marker
               id="arrow-idle"
@@ -586,7 +586,7 @@ onUnmounted(() => {
               markerHeight="6"
               orient="auto-start-reverse"
             >
-              <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#47546B" />
+              <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--border-active)" />
             </marker>
             <marker
               id="arrow-active"
@@ -597,7 +597,7 @@ onUnmounted(() => {
               markerHeight="6.5"
               orient="auto-start-reverse"
             >
-              <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#5CA4C9" />
+              <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--accent-primary)" />
             </marker>
             <marker
               id="arrow-loop"
@@ -608,7 +608,7 @@ onUnmounted(() => {
               markerHeight="6.5"
               orient="auto-start-reverse"
             >
-              <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#C78440" />
+              <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--status-retrying)" />
             </marker>
             <marker
               id="arrow-pass"
@@ -619,15 +619,15 @@ onUnmounted(() => {
               markerHeight="6.5"
               orient="auto-start-reverse"
             >
-              <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#49946F" />
+              <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--status-completed)" />
             </marker>
           </defs>
 
           <rect width="920" height="392" fill="url(#arch-dot-grid)" />
 
           <!-- Section Swimlane Guides -->
-          <line x1="168" y1="22" x2="168" y2="366" stroke="#1E2430" stroke-dasharray="3 4" />
-          <line x1="654" y1="22" x2="654" y2="366" stroke="#1E2430" stroke-dasharray="3 4" />
+          <line x1="168" y1="22" x2="168" y2="366" stroke="var(--border-subtle)" stroke-dasharray="3 4" />
+          <line x1="654" y1="22" x2="654" y2="366" stroke="var(--border-subtle)" stroke-dasharray="3 4" />
           <text x="36" y="34" class="lane-label">INPUT</text>
           <text x="184" y="34" class="lane-label">ORCHESTRATION CONTROL PLANE</text>
           <text x="670" y="34" class="lane-label">EXECUTION & SYNTHESIS</text>
@@ -752,8 +752,8 @@ onUnmounted(() => {
             width="196"
             height="24"
             rx="4"
-            fill="#171B24"
-            stroke="#C78440"
+            fill="var(--bg-surface)"
+            stroke="var(--status-retrying)"
             stroke-opacity="0.55"
           />
           <text x="404" y="319" text-anchor="middle" class="feedback-badge-text">
@@ -774,8 +774,8 @@ onUnmounted(() => {
             width="124"
             height="24"
             rx="4"
-            fill="rgba(73, 148, 111, 0.14)"
-            stroke="#49946F"
+            fill="var(--status-completed-tint)"
+            stroke="var(--status-completed)"
             stroke-opacity="0.55"
           />
           <text x="826" y="377" text-anchor="middle" class="pass-badge-text">
@@ -892,17 +892,17 @@ onUnmounted(() => {
             @keydown.space.prevent="selectRole('worker')"
           >
             <!-- Stacked parallel worker silhouettes -->
-            <rect x="6" y="-6" width="166" height="84" rx="6" fill="#11141B" stroke="#242A36" />
+            <rect x="6" y="-6" width="166" height="84" rx="6" fill="var(--bg-panel)" stroke="var(--border-subtle)" />
             <rect width="166" height="84" rx="6" class="node-body" />
             <rect width="3" height="84" rx="1.5" class="node-accent-bar" />
             <text x="14" y="24" class="node-id">04 · WORKER POOL</text>
             <text x="14" y="44" class="node-title">并发执行 Worker(s)</text>
             <g transform="translate(14, 55)">
-              <rect width="42" height="17" rx="3" fill="#0E1117" stroke="#2C3444" />
+              <rect width="42" height="17" rx="3" fill="var(--bg-well)" stroke="var(--border-button)" />
               <text x="21" y="12" text-anchor="middle" class="worker-chip">W1</text>
-              <rect x="48" width="42" height="17" rx="3" fill="#0E1117" stroke="#2C3444" />
+              <rect x="48" width="42" height="17" rx="3" fill="var(--bg-well)" stroke="var(--border-button)" />
               <text x="69" y="12" text-anchor="middle" class="worker-chip">W2</text>
-              <rect x="96" width="42" height="17" rx="3" fill="#0E1117" stroke="#2C3444" />
+              <rect x="96" width="42" height="17" rx="3" fill="var(--bg-well)" stroke="var(--border-button)" />
               <text x="117" y="12" text-anchor="middle" class="worker-chip">W3</text>
             </g>
           </g>
@@ -1178,7 +1178,7 @@ onUnmounted(() => {
 
 .edge-path {
   fill: none;
-  stroke: #364054;
+  stroke: var(--border-active);
   stroke-width: 1.6;
   transition:
     stroke var(--transition-fast),
@@ -1186,7 +1186,7 @@ onUnmounted(() => {
 }
 
 .edge-path.is-active {
-  stroke: var(--accent-highlight);
+  stroke: var(--accent-primary);
   stroke-width: 2.2;
 }
 
@@ -1196,7 +1196,7 @@ onUnmounted(() => {
 
 .edge-feedback,
 .edge-feedback-branch {
-  stroke: rgba(199, 132, 64, 0.55);
+  stroke: color-mix(in srgb, var(--status-retrying) 62%, transparent);
   stroke-dasharray: 5 4;
 }
 
@@ -1206,7 +1206,7 @@ onUnmounted(() => {
 }
 
 .edge-pass {
-  stroke: rgba(73, 148, 111, 0.5);
+  stroke: color-mix(in srgb, var(--status-completed) 55%, transparent);
 }
 
 .edge-pass.is-pass-active {
@@ -1221,14 +1221,14 @@ onUnmounted(() => {
 }
 
 .feedback-badge-text {
-  fill: #e0a465;
+  fill: var(--status-retrying);
   font-family: var(--font-sans);
   font-size: 11px;
   font-weight: 500;
 }
 
 .pass-badge-text {
-  fill: #6db893;
+  fill: var(--status-completed);
   font-family: var(--font-sans);
   font-size: 11px;
   font-weight: 500;
@@ -1240,7 +1240,7 @@ onUnmounted(() => {
 
 .node-body {
   fill: var(--bg-surface);
-  stroke: var(--border-active);
+  stroke: var(--border-button);
   stroke-width: 1.25;
   transition:
     fill var(--transition-fast),
@@ -1253,13 +1253,13 @@ onUnmounted(() => {
 }
 
 .arch-node:hover .node-body {
-  fill: var(--bg-active);
-  stroke: var(--accent-highlight);
+  fill: var(--bg-surface);
+  stroke: var(--accent-primary);
 }
 
 .arch-node.is-selected .node-body {
-  fill: #1a2230;
-  stroke: var(--accent-highlight);
+  fill: var(--bg-surface);
+  stroke: var(--accent-primary);
   stroke-width: 1.75;
 }
 

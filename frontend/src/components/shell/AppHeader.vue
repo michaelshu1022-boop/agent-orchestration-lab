@@ -1,85 +1,138 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { FileCode2, SlidersHorizontal, CheckCircle2 } from 'lucide-vue-next'
-import { useLabStore, type AppModuleId } from '@/contracts'
+import {
+  FileCode2,
+  SlidersHorizontal,
+  Search,
+  Sun,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+} from 'lucide-vue-next'
+import { useLabStore, usePlaygroundStore, type AppModuleId } from '@/contracts'
 
 const store = useLabStore()
+const pStore = usePlaygroundStore()
 
-const MODULES: Array<{ id: AppModuleId; label: string }> = [
-  { id: 'architecture', label: '架构学习' },
-  { id: 'decomposition', label: '任务拆解' },
-  { id: 'scheduler', label: '智能调度' },
-  { id: 'execution', label: '执行可视化' },
-  { id: 'evaluation', label: '结果评估' },
-  { id: 'persistent', label: '持续执行' },
-  { id: 'learning', label: '学习模式' },
-]
+const MODULE_META: Record<
+  AppModuleId,
+  { title: string; subtitle: string; category: string }
+> = {
+  dashboard: {
+    title: 'Dashboard',
+    subtitle: '多智能体实验总览与快捷入口',
+    category: 'Playground',
+  },
+  arena: {
+    title: 'Agent Arena',
+    subtitle: '组建团队并实时观察协作、辩论与竞争',
+    category: 'Playground',
+  },
+  strategy: {
+    title: 'Strategy Lab',
+    subtitle: '六种编排策略横向对比与 What-if 模拟',
+    category: 'Playground',
+  },
+  workshop: {
+    title: 'Agent Workshop',
+    subtitle: '角色化定制 Agent 能力、记忆与行为',
+    category: 'Playground',
+  },
+  discovery: {
+    title: 'Discovery',
+    subtitle: '精选实验、挑战任务、成就与收藏夹',
+    category: 'Playground',
+  },
+  architecture: {
+    title: '架构学习',
+    subtitle: 'LangGraph 七节点核心编排流水线',
+    category: 'Engineering',
+  },
+  decomposition: {
+    title: '任务拆解',
+    subtitle: '结构化 Pydantic 拆解与交互式 DAG 编排',
+    category: 'Engineering',
+  },
+  scheduler: {
+    title: '智能调度',
+    subtitle: 'Agent 能力路由、并行批次与节拍控制',
+    category: 'Engineering',
+  },
+  execution: {
+    title: '执行可视化',
+    subtitle: '事件驱动的任务包流转与节点 I/O 监测',
+    category: 'Engineering',
+  },
+  evaluation: {
+    title: '结果评估',
+    subtitle: '多维核验、失败注入与动态重规划闭环',
+    category: 'Engineering',
+  },
+  persistent: {
+    title: '持续执行',
+    subtitle: '长周期规划执行循环、检查点恢复与人工审批',
+    category: 'Engineering',
+  },
+  learning: {
+    title: '学习模式',
+    subtitle: '循序渐进的十项编排工程实操任务',
+    category: 'Engineering',
+  },
+}
 
+const currentMeta = computed(
+  () => MODULE_META[store.activeModule] ?? MODULE_META.dashboard
+)
 const isLive = computed(() => store.engineKind === 'live-backend')
-const completedCount = computed(() => store.completedMissionIds.length)
-const totalMissions = computed(() => store.missions.length)
+const isDark = computed(() => pStore.theme === 'dark')
 </script>
 
 <template>
   <header class="app-header">
-    <div class="header-brand">
-      <svg
-        class="brand-mark"
-        viewBox="0 0 28 28"
-        width="24"
-        height="24"
-        fill="none"
-        aria-hidden="true"
+    <div class="header-left">
+      <button
+        type="button"
+        class="icon-toggle"
+        data-testid="sidebar-toggle-btn"
+        :title="pStore.sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'"
+        :aria-label="pStore.sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'"
+        @click="pStore.setSidebarCollapsed(!pStore.sidebarCollapsed)"
       >
-        <rect
-          x="1"
-          y="1"
-          width="26"
-          height="26"
-          rx="5"
-          fill="#171B24"
-          stroke="#2C3444"
-          stroke-width="1.2"
-        />
-        <path
-          d="M7.5 14H12.5M12.5 14L17 9.5H20.5M12.5 14L17 18.5H20.5"
-          stroke="#3B82A6"
-          stroke-width="1.6"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-        <circle cx="7" cy="14" r="2" fill="#ECEFF4" />
-        <circle cx="20.8" cy="9.5" r="2" fill="#5CA4C9" />
-        <circle cx="20.8" cy="18.5" r="2" fill="#49946F" />
-      </svg>
-      <span class="brand-name">Agent Orchestration Lab</span>
+        <PanelLeftOpen v-if="pStore.sidebarCollapsed" :size="15" />
+        <PanelLeftClose v-else :size="15" />
+      </button>
+
+      <div class="module-breadcrumb">
+        <span class="category-chip">{{ currentMeta.category }}</span>
+        <span class="crumb-sep" aria-hidden="true">/</span>
+        <strong class="module-title">{{ currentMeta.title }}</strong>
+        <span class="module-subtitle">{{ currentMeta.subtitle }}</span>
+      </div>
     </div>
 
-    <nav class="header-nav" aria-label="实验模块导航">
+    <div class="header-right">
       <button
-        v-for="mod in MODULES"
-        :key="mod.id"
         type="button"
-        class="nav-tab"
-        :class="{ 'is-active': store.activeModule === mod.id }"
-        :data-module="mod.id"
-        :aria-current="store.activeModule === mod.id ? 'page' : undefined"
-        @click="store.setActiveModule(mod.id)"
+        class="command-trigger"
+        data-testid="open-command-palette-btn"
+        title="打开命令面板 (⌘K / Ctrl+K)"
+        @click="pStore.setCommandPaletteOpen(true)"
       >
-        {{ mod.label }}
+        <Search :size="13" class="cmd-icon" />
+        <span class="cmd-placeholder">快速跳转 / 启动实验</span>
+        <kbd class="studio-kbd">⌘K</kbd>
       </button>
-    </nav>
 
-    <div class="header-controls">
       <button
         type="button"
-        class="progress-pill"
-        title="查看学习任务进度"
-        @click="store.setActiveModule('learning')"
+        class="header-action"
+        data-testid="theme-toggle-btn"
+        :title="isDark ? '切换为浅色工作室主题' : '切换为深色工作室主题'"
+        @click="pStore.toggleTheme()"
       >
-        <CheckCircle2 :size="13" class="progress-icon" />
-        <span>任务进度</span>
-        <span class="mono-num progress-ratio">{{ completedCount }}/{{ totalMissions }}</span>
+        <Sun v-if="isDark" :size="14" />
+        <Moon v-else :size="14" />
+        <span>{{ isDark ? '深色' : '浅色' }}</span>
       </button>
 
       <button
@@ -91,7 +144,9 @@ const totalMissions = computed(() => store.missions.length)
         @click="store.setSettingsOpen(true)"
       >
         <span class="mode-dot" aria-hidden="true" />
-        <span class="mode-label">{{ isLive ? 'Live FastAPI + LangGraph' : 'Mock Engine' }}</span>
+        <span class="mode-label">{{
+          isLive ? 'Live FastAPI + LangGraph' : 'Mock Engine'
+        }}</span>
       </button>
 
       <button
@@ -121,132 +176,129 @@ const totalMissions = computed(() => store.missions.length)
 
 <style scoped>
 .app-header {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  display: flex;
   align-items: center;
-  gap: 16px;
-  height: var(--header-height);
-  min-height: var(--header-height);
-  padding: 0 16px;
-  background-color: var(--bg-panel);
+  justify-content: space-between;
+  gap: 12px;
+  height: 48px;
+  min-height: 48px;
+  padding: 0 14px;
+  background-color: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
-  z-index: 40;
+  z-index: 30;
 }
 
-.header-brand {
+.header-left {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
 }
 
-.brand-mark {
-  flex-shrink: 0;
-}
-
-.brand-name {
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  color: var(--ink-primary);
-  white-space: nowrap;
-}
-
-.header-nav {
-  display: flex;
-  align-items: stretch;
+.icon-toggle {
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
-  gap: 4px;
-  height: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.header-nav::-webkit-scrollbar {
-  display: none;
-}
-
-.nav-tab {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 12px;
-  height: 100%;
-  border: none;
-  background: transparent;
-  color: var(--ink-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-  transition: color var(--transition-fast);
-}
-
-.nav-tab:hover {
-  color: var(--ink-primary);
-}
-
-.nav-tab.is-active {
-  color: var(--ink-primary);
-}
-
-.nav-tab.is-active::after {
-  content: '';
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 0;
-  height: 2px;
-  background-color: var(--accent-primary);
-}
-
-.header-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.progress-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 9px;
+  width: 30px;
+  height: 30px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border-subtle);
-  background-color: var(--bg-surface);
+  background-color: var(--bg-canvas);
+  color: var(--ink-secondary);
+  flex-shrink: 0;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.icon-toggle:hover {
+  background-color: var(--bg-active);
+  border-color: var(--border-active);
+  color: var(--ink-primary);
+}
+
+.module-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.category-chip {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-well);
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.crumb-sep {
+  color: var(--border-active);
+  font-size: 12px;
+}
+
+.module-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.module-subtitle {
+  font-size: 12px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.command-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px 0 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-button);
+  background-color: var(--bg-canvas);
   color: var(--ink-secondary);
   font-size: 12px;
-  font-weight: 500;
   white-space: nowrap;
   transition:
     border-color var(--transition-fast),
-    color var(--transition-fast),
-    background-color var(--transition-fast);
+    background-color var(--transition-fast),
+    color var(--transition-fast);
 }
 
-.progress-pill:hover {
+.command-trigger:hover {
   border-color: var(--border-active);
+  background-color: var(--bg-surface);
   color: var(--ink-primary);
-  background-color: var(--bg-active);
 }
 
-.progress-icon {
-  color: var(--status-completed);
+.cmd-icon {
+  color: var(--ink-muted);
   flex-shrink: 0;
-}
-
-.progress-ratio {
-  color: var(--ink-primary);
-  font-weight: 600;
 }
 
 .mode-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
+  height: 30px;
   padding: 0 9px;
   border-radius: var(--radius-control);
   font-family: var(--font-mono);
@@ -257,18 +309,18 @@ const totalMissions = computed(() => store.missions.length)
 }
 
 .mode-badge:hover {
-  opacity: 0.9;
+  opacity: 0.88;
 }
 
 .mode-badge.is-mock {
   background-color: var(--status-ready-tint);
-  border: 1px solid color-mix(in srgb, var(--status-ready) 40%, transparent);
+  border: 1px solid color-mix(in srgb, var(--status-ready) 34%, transparent);
   color: var(--status-ready);
 }
 
 .mode-badge.is-live {
   background-color: var(--status-completed-tint);
-  border: 1px solid color-mix(in srgb, var(--status-completed) 42%, transparent);
+  border: 1px solid color-mix(in srgb, var(--status-completed) 38%, transparent);
   color: var(--status-completed);
 }
 
@@ -284,13 +336,13 @@ const totalMissions = computed(() => store.missions.length)
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
+  height: 30px;
   padding: 0 10px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border-button);
   background-color: var(--bg-surface);
   color: var(--ink-secondary);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
   transition:
@@ -309,83 +361,18 @@ const totalMissions = computed(() => store.missions.length)
 .header-action.is-active {
   border-color: var(--accent-border);
   background-color: var(--accent-tint);
-  color: var(--ink-primary);
+  color: var(--accent-primary);
 }
 
-@media (max-width: 1380px) {
-  .app-header {
-    gap: 8px;
-    padding: 0 10px;
-  }
-
-  .brand-name {
-    font-size: 13px;
-  }
-
-  .header-nav {
-    gap: 2px;
-  }
-
-  .nav-tab {
-    padding: 0 8px;
-    font-size: 12.5px;
-  }
-
-  .header-controls {
-    gap: 5px;
-  }
-
-  .progress-pill,
-  .mode-badge,
-  .header-action {
-    padding: 0 7px;
-    font-size: 11.5px;
-  }
-}
-
-@media (max-width: 1180px) {
-  .brand-name {
+@media (max-width: 1360px) {
+  .module-subtitle {
     display: none;
   }
-}
 
-@media (max-width: 960px) {
-  .app-header {
-    grid-template-columns: 1fr;
-    height: auto;
-    padding: 8px 12px;
-    gap: 8px;
-  }
-
-  .header-brand {
-    justify-content: space-between;
-  }
-
-  .brand-name {
-    display: inline;
-  }
-
-  .header-nav {
-    justify-content: flex-start;
-    height: 36px;
-    border-top: 1px solid var(--border-subtle);
-    border-bottom: 1px solid var(--border-subtle);
-  }
-
-  .nav-tab {
-    min-height: 36px;
-    padding: 0 10px;
-  }
-
-  .header-controls {
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .header-action,
-  .progress-pill,
-  .mode-badge {
-    min-height: 36px;
+  .cmd-placeholder {
+    max-width: 112px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 </style>

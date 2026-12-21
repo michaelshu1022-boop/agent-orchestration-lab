@@ -1,12 +1,22 @@
-# Agent Orchestration Lab
+# Agent Orchestration Lab — Build. Experiment. Discover.
 
-面向 **LLM-Powered Task Orchestration** 的交互式 Web 学习与实验平台。通过可视化、可操作、真实运行的编排引擎，帮助学习者直观理解复杂任务如何经过 **Planner → Router → Scheduler → Worker(s) → Aggregator → Evaluator（含 Replan 闭环）** 协同完成。
+面向 **Multi-Agent Orchestration & LLM Task Orchestration** 的交互式 Studio 实验与学习平台。融合 **Playground 探索体验**（Dashboard、Agent Arena 实时协作仿真、Strategy Lab 多策略对比、5 步 Agent Workshop、Discovery 挑战与成就）与 **7 大工程实验室**（架构学习、任务拆解 DAG、智能调度、执行可视化、结果评估、持续执行、学习模式）。
 
-> 默认开箱即用：内置确定性浏览器 **Mock Engine**，无需配置后端或任何 API Key 即可完整体验 7 个实验模块；同时支持连接本地 **FastAPI + LangGraph** 后端与 OpenAI 兼容多模型路由。
+> 默认开箱即用：采用 Studio 浅色默认 + 深色一键切换主题、侧边栏导航与 `⌘K` 命令面板；内置事件驱动浏览器 **Mock Engine**，无需后端或 API Key 即可完整体验全部功能，同时支持在设置抽屉中连接本地 **FastAPI + LangGraph** 后端。
 
 ---
 
-## 核心模块
+## Playground 探索工作区（5 大模块）
+
+1. **Dashboard（总览控制台）**：展示 6 大色彩角色 Agent 阵容、推荐 Agent Team 一键启动、真实实验历史记录、精选挑战与实验室成就进度。
+2. **Agent Arena（多 Agent 实时仿真竞技场）**：支持 `Collaborative` / `Competitive` / `Debate` / `Hierarchical` 四种协作模式；基于标准 §7.1 `AgentExecutionEvent` 事件流驱动纯 SVG + GSAP 节点状态与消息包流动动画；支持组建自定义团队、Token 预算护栏与人工审批门控。
+3. **Strategy Lab（多策略对比与 What-if 实验台）**：在同一目标与团队下对比 `Sequential`、`Parallel`、`Hierarchical`、`Debate`、`Supervisor`、`Swarm` 六种编排策略；支持 Token 预算、模型覆盖与 Temperature What-if 模拟，输出 7 维实测指标矩阵、可视化柱状对比、真实事件轨迹检查与最佳策略收藏。
+4. **Agent Workshop（5 步角色创建工坊）**：通过 `Identity → Intelligence → Skills → Memory → Behavior` 五步向导创建并持久化自定义 Agent Profile，右侧实时预览角色卡片并支持收藏管理与一键送入 Arena。
+5. **Discovery（探索中心、挑战、成就与收藏）**：集成精选实验、工作流模板、策略配方、6 项基于真实运行事件判定的挑战任务、6 项进度可追踪成就以及本地收藏体系。
+
+---
+
+## 工程实验室（7 大核心模块）
 
 1. **架构学习（Architecture Studio）**
    - 交互式架构流程图（含 Evaluator 不通过回退重规划闭环），点击任意角色查看职责边界、输入输出、失败模式与仓库真实 LangGraph 源码片段，支持分步执行讲解。
@@ -37,8 +47,8 @@ agent-orchestration-lab/
 │   └── src/
 │       ├── contracts/      # 统一协议类型与 OrchestrationEngine 接口
 │       ├── engine/         # 浏览器 Mock Engine、Live WebSocket Client、路由与预设
-│       ├── stores/         # Vue 组合式共享状态（含 localStorage 持久化）
-│       └── components/     # 7 大模块、DAG 画布、持续执行状态机、外壳、检查与设置抽屉
+│       ├── stores/         # Vue 组合式共享状态（LabStore / PersistentStore / PlaygroundStore，localStorage 持久化）
+│       └── components/     # 5 个 Playground 模块 + 7 个工程实验室、侧边栏、⌘K 命令面板与检查抽屉
 ├── backend/                # Python 3.13 + FastAPI + LangGraph + Pydantic v2（uv 管理）
 │   ├── app/
 │   │   ├── main.py         # REST API (/api/health, /api/decompose, /api/models, /api/presets)
@@ -107,6 +117,18 @@ uv run pytest -v
 - **外部模型 API Key 安全说明**：
   - 前端不采集、不保存、不传输任何第三方 API Key。
   - 若需后端调用真实模型，请复制 `backend/.env.example` 为 `backend/.env`（或设置服务端环境变量），配置 `OPENROUTER_API_KEY`、`GROQ_API_KEY` 或 `GEMINI_API_KEY`。未配置 Key 时后端自动以确定性 Mock 模式运行。
+
+---
+
+## 运行能力与边界透明说明
+
+| 能力模块 | 浏览器 Mock Engine（默认开箱即用） | Live FastAPI + LangGraph 后端（可选连接） |
+| --- | --- | --- |
+| 任务拆解 / DAG 编辑 / 智能调度 / 执行可视化 / 结果评估 | 完整支持（确定性事件流 + 重试 + 重规划） | 完整支持（`/api/decompose` + `/ws/run` + OpenAI 兼容多模型） |
+| 持续执行实验室（7 阶段循环 + Checkpoint + 审批） | 完整支持（`localStorage` 持久化检查点与状态） | 完整支持（`/ws/persistent` + SQLite 持久化 Checkpoint） |
+| Agent Arena（4 模式协作 + §7.1 事件流 + 审批） | 完整支持（事件驱动 `PlaygroundMockEngine`） | 待接入独立多 Agent Arena 后端 Runtime |
+| Strategy Lab（6 策略对照 + What-if + 7 维指标） | 完整支持（真实 §7.1 事件轨迹聚合计算） | 待接入服务端并行评测 Runner |
+| Agent Workshop / 挑战 / 成就 / 收藏 | 完整支持（`localStorage` 本地持久化） | 本地存储生效，外部工具/社区云端分享待接入后端 Runtime |
 
 ---
 

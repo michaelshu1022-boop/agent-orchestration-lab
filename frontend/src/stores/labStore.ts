@@ -542,8 +542,8 @@ export function createLabStore(): LabStore {
   }
 
   const store: LabStore = reactive({
-    // Navigation
-    activeModule: 'architecture' as AppModuleId,
+    // Navigation (Studio Dashboard landing)
+    activeModule: 'dashboard' as AppModuleId,
     setActiveModule(module: AppModuleId) {
       store.activeModule = module
     },

@@ -1,66 +1,97 @@
 :root {
-  /* Base Neutrals & Surfaces (Cool Zinc-Slate Ramp — No Pure Black) */
-  --bg-canvas: #0b0d11;
-  --bg-panel: #11141b;
-  --bg-surface: #171b24;
-  --bg-active: #1e2430;
-  --bg-well: #0e1117;
-  --bg-scrim: rgba(7, 9, 13, 0.58);
+  color-scheme: light;
+
+  /* Studio Light Theme — Warm Editorial Paper + Crisp Surfaces (Linear + Sim + Teenage Engineering) */
+  --bg-canvas: #f7f7f5;
+  --bg-panel: #efefeb;
+  --bg-surface: #ffffff;
+  --bg-active: #e8e8e2;
+  --bg-well: #f2f2ee;
+  --bg-scrim: rgba(24, 26, 28, 0.32);
 
   /* Structural Rules */
-  --border-subtle: #242a36;
-  --border-button: #2c3444;
-  --border-active: #364054;
-  --grid-dot: #1b202c;
+  --border-subtle: #e2e2dc;
+  --border-button: #d5d5ce;
+  --border-active: #bcbcb4;
+  --grid-dot: #dcdcd5;
 
   /* Typography Ink */
-  --ink-primary: #eceff4;
-  --ink-secondary: #9aa4b5;
-  --ink-muted: #667185;
-  --ink-on-accent: #f4f7fa;
+  --ink-primary: #20211f;
+  --ink-secondary: #626660;
+  --ink-muted: #777a75;
+  --ink-on-accent: #ffffff;
 
-  /* Singular Primary Accent (Calibrated Cerulean) */
-  --accent-primary: #3b82a6;
-  --accent-primary-hover: #4a93b8;
-  --accent-highlight: #5ca4c9;
-  --accent-tint: rgba(59, 130, 166, 0.14);
-  --accent-border: rgba(92, 164, 201, 0.45);
+  /* Singular Primary Accent (Studio Violet — Restrained, Zero Neon Glow) */
+  --accent-primary: #7767f8;
+  --accent-primary-hover: #6555e6;
+  --accent-highlight: #7767f8;
+  --accent-tint: rgba(119, 103, 248, 0.1);
+  --accent-border: rgba(119, 103, 248, 0.34);
 
   /* Danger Action */
-  --danger-bg: rgba(194, 88, 93, 0.14);
-  --danger-border: rgba(194, 88, 93, 0.45);
-  --danger-ink: #e08b90;
+  --danger-bg: rgba(201, 74, 74, 0.1);
+  --danger-border: rgba(201, 74, 74, 0.36);
+  --danger-ink: #b83a3a;
 
-  /* Semantic Task & Verification Statuses */
-  --status-pending: #7a8599;
-  --status-pending-tint: rgba(122, 133, 153, 0.12);
-  --status-waiting: #b88e4a;
-  --status-waiting-tint: rgba(184, 142, 74, 0.14);
-  --status-ready: #4f919e;
-  --status-ready-tint: rgba(79, 145, 158, 0.14);
-  --status-running: #4c98bf;
-  --status-running-tint: rgba(76, 152, 191, 0.16);
-  --status-completed: #49946f;
-  --status-completed-tint: rgba(73, 148, 111, 0.14);
-  --status-failed: #c2585d;
-  --status-failed-tint: rgba(194, 88, 93, 0.15);
-  --status-retrying: #c78440;
-  --status-retrying-tint: rgba(199, 132, 64, 0.15);
-  --status-skipped: #5e6676;
-  --status-skipped-tint: rgba(94, 102, 118, 0.12);
+  /* Semantic Task & Verification Statuses (High-Contrast on Light Paper) */
+  --status-pending: #6e7278;
+  --status-pending-tint: rgba(110, 114, 120, 0.11);
+  --status-waiting: #b8791f;
+  --status-waiting-tint: rgba(184, 121, 31, 0.12);
+  --status-ready: #2f7bd4;
+  --status-ready-tint: rgba(47, 123, 212, 0.12);
+  --status-running: #6858e8;
+  --status-running-tint: rgba(104, 88, 232, 0.12);
+  --status-completed: #248f6c;
+  --status-completed-tint: rgba(36, 143, 108, 0.12);
+  --status-failed: #c94a4a;
+  --status-failed-tint: rgba(201, 74, 74, 0.12);
+  --status-retrying: #c9722e;
+  --status-retrying-tint: rgba(201, 114, 46, 0.13);
+  --status-skipped: #7a7e85;
+  --status-skipped-tint: rgba(122, 126, 133, 0.11);
+
+  /* 6 Agent Identity Colors (Teenage Engineering Tactile Palette) */
+  --agent-researcher: #3d8ce8;
+  --agent-researcher-raw: #65a8f5;
+  --agent-researcher-soft: rgba(101, 168, 245, 0.14);
+
+  --agent-strategist: #7767f8;
+  --agent-strategist-raw: #7767f8;
+  --agent-strategist-soft: rgba(119, 103, 248, 0.13);
+
+  --agent-executor: #2fa87f;
+  --agent-executor-raw: #62c6a2;
+  --agent-executor-soft: rgba(98, 198, 162, 0.15);
+
+  --agent-critic: #df823e;
+  --agent-critic-raw: #f4a66b;
+  --agent-critic-soft: rgba(244, 166, 107, 0.16);
+
+  --agent-judge: #c49b1a;
+  --agent-judge-raw: #ebcb68;
+  --agent-judge-soft: rgba(235, 203, 104, 0.18);
+
+  --agent-coordinator: #d96594;
+  --agent-coordinator-raw: #ef91b5;
+  --agent-coordinator-soft: rgba(239, 145, 181, 0.16);
 
   /* Typography */
-  --font-sans: 'IBM Plex Sans', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --font-mono: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', ui-monospace, monospace;
 
-  /* Radii */
-  --radius-panel: 6px;
-  --radius-control: 4px;
+  /* Varied Geometric Radii */
+  --radius-card: 12px;
+  --radius-panel: 8px;
+  --radius-control: 6px;
+  --radius-pill: 9999px;
   --radius-full: 9999px;
 
   /* Layout Dimensions */
   --header-height: 52px;
-  --panel-header-height: 38px;
+  --sidebar-width: 224px;
+  --sidebar-collapsed-width: 60px;
+  --panel-header-height: 40px;
 
   /* Spacing Scale */
   --space-1: 4px;
@@ -70,10 +101,96 @@
   --space-5: 20px;
   --space-6: 24px;
 
-  /* Elevation */
-  --shadow-drawer: 0 16px 40px rgba(4, 6, 10, 0.65);
+  /* Subtle Tactile Elevation */
+  --shadow-card: 0 1px 2px rgba(32, 33, 31, 0.05), 0 4px 12px rgba(32, 33, 31, 0.04);
+  --shadow-float: 0 12px 32px rgba(32, 33, 31, 0.12);
+  --shadow-drawer: 0 16px 40px rgba(20, 22, 24, 0.18);
 
   /* Transitions */
   --transition-fast: 140ms cubic-bezier(0.2, 0, 0, 1);
   --transition-base: 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Studio Dark Theme (Soft Graphite — No Pure Black) */
+  --bg-canvas: #111318;
+  --bg-panel: #161920;
+  --bg-surface: #1d212a;
+  --bg-active: #252a36;
+  --bg-well: #13161d;
+  --bg-scrim: rgba(7, 9, 13, 0.58);
+
+  /* Structural Rules */
+  --border-subtle: #282e3b;
+  --border-button: #32394a;
+  --border-active: #444d63;
+  --grid-dot: #232836;
+
+  /* Typography Ink */
+  --ink-primary: #f4f4f2;
+  --ink-secondary: #969ca8;
+  --ink-muted: #6c7382;
+  --ink-on-accent: #ffffff;
+
+  /* Primary Accent */
+  --accent-primary: #9b8cff;
+  --accent-primary-hover: #ad9fff;
+  --accent-highlight: #9b8cff;
+  --accent-tint: rgba(155, 140, 255, 0.15);
+  --accent-border: rgba(155, 140, 255, 0.42);
+
+  /* Danger Action */
+  --danger-bg: rgba(214, 98, 102, 0.15);
+  --danger-border: rgba(214, 98, 102, 0.45);
+  --danger-ink: #f09599;
+
+  /* Semantic Statuses (Dark) */
+  --status-pending: #8d95a5;
+  --status-pending-tint: rgba(141, 149, 165, 0.14);
+  --status-waiting: #d4a14d;
+  --status-waiting-tint: rgba(212, 161, 77, 0.15);
+  --status-ready: #65a8f5;
+  --status-ready-tint: rgba(101, 168, 245, 0.16);
+  --status-running: #9b8cff;
+  --status-running-tint: rgba(155, 140, 255, 0.16);
+  --status-completed: #62c6a2;
+  --status-completed-tint: rgba(98, 198, 162, 0.15);
+  --status-failed: #e06d70;
+  --status-failed-tint: rgba(224, 109, 112, 0.16);
+  --status-retrying: #f4a66b;
+  --status-retrying-tint: rgba(244, 166, 107, 0.16);
+  --status-skipped: #707887;
+  --status-skipped-tint: rgba(112, 120, 135, 0.14);
+
+  /* 6 Agent Identity Colors (Dark) */
+  --agent-researcher: #65a8f5;
+  --agent-researcher-raw: #65a8f5;
+  --agent-researcher-soft: rgba(101, 168, 245, 0.16);
+
+  --agent-strategist: #9b8cff;
+  --agent-strategist-raw: #9b8cff;
+  --agent-strategist-soft: rgba(155, 140, 255, 0.16);
+
+  --agent-executor: #62c6a2;
+  --agent-executor-raw: #62c6a2;
+  --agent-executor-soft: rgba(98, 198, 162, 0.16);
+
+  --agent-critic: #f4a66b;
+  --agent-critic-raw: #f4a66b;
+  --agent-critic-soft: rgba(244, 166, 107, 0.16);
+
+  --agent-judge: #ebcb68;
+  --agent-judge-raw: #ebcb68;
+  --agent-judge-soft: rgba(235, 203, 104, 0.16);
+
+  --agent-coordinator: #ef91b5;
+  --agent-coordinator-raw: #ef91b5;
+  --agent-coordinator-soft: rgba(239, 145, 181, 0.16);
+
+  /* Elevation (Dark) */
+  --shadow-card: 0 1px 2px rgba(4, 6, 10, 0.35), 0 4px 12px rgba(4, 6, 10, 0.28);
+  --shadow-float: 0 14px 36px rgba(4, 6, 10, 0.55);
+  --shadow-drawer: 0 16px 40px rgba(4, 6, 10, 0.65);
 }

@@ -17,6 +17,11 @@ import LabButton from '@/components/ui/LabButton.vue'
 const store = useLabStore()
 
 const MODULE_LABELS: Record<AppModuleId, string> = {
+  dashboard: '实验室总览',
+  arena: 'Agent 竞技场',
+  strategy: '策略实验室',
+  workshop: 'Agent 工坊',
+  discovery: '探索中心',
   architecture: '架构学习',
   decomposition: '任务拆解',
   scheduler: '智能调度',

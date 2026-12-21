@@ -14,3 +14,18 @@ export {
   type PersistentEngineInterface,
 } from './persistentMockEngine'
 export { PersistentLiveEngine } from './persistentLiveEngine'
+export {
+  STRATEGY_META_LIST,
+  OFFICIAL_AGENTS,
+  OFFICIAL_TEAMS,
+  DEFAULT_CHALLENGES,
+  DEFAULT_ACHIEVEMENTS,
+  DISCOVERY_ITEMS,
+  type StrategyMetaInfo,
+} from './playgroundData'
+export {
+  PlaygroundMockEngine,
+  runStrategyBatch,
+  type ArenaRunParams,
+  type StrategyBatchParams,
+} from './playgroundEngine'
