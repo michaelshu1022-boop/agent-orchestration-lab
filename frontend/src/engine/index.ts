@@ -14,6 +14,7 @@ export {
   type PersistentEngineInterface,
 } from './persistentMockEngine'
 export { PersistentLiveEngine } from './persistentLiveEngine'
+export { playCue, type SoundCueKind } from './soundCues'
 export {
   STRATEGY_META_LIST,
   OFFICIAL_AGENTS,
@@ -21,11 +22,19 @@ export {
   DEFAULT_CHALLENGES,
   DEFAULT_ACHIEVEMENTS,
   DISCOVERY_ITEMS,
+  computeTeamSynergiesFromAgents,
   type StrategyMetaInfo,
 } from './playgroundData'
 export {
   PlaygroundMockEngine,
   runStrategyBatch,
+  runDeterministicForkReplay,
+  runConcurrentStrategyRace,
+  runWorkshopSandbox,
+  modelPricingPer1M,
+  pickPrimaryTool,
   type ArenaRunParams,
   type StrategyBatchParams,
+  type ForkReplayInput,
+  type StrategyRaceRunnerInput,
 } from './playgroundEngine'

@@ -17,6 +17,7 @@ import { createPersistentStore } from '@/stores/persistentStore'
 import { createPlaygroundStore } from '@/stores/playgroundStore'
 import AppSidebar from '@/components/shell/AppSidebar.vue'
 import AppHeader from '@/components/shell/AppHeader.vue'
+import MissionHudBar from '@/components/shell/MissionHudBar.vue'
 
 const DashboardView = defineAsyncComponent(
   () => import('@/components/dashboard/DashboardView.vue')
@@ -123,6 +124,7 @@ onUnmounted(() => {
 
     <div class="lab-main-column">
       <AppHeader />
+      <MissionHudBar />
 
       <main class="lab-workspace">
         <DashboardView v-if="store.activeModule === 'dashboard'" />

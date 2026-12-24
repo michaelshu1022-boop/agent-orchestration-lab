@@ -18,12 +18,21 @@ import {
   Wrench,
   ArrowRight,
   Trash2,
+  Zap,
+  AlertTriangle,
+  Flame,
+  Gauge,
+  Scissors,
+  Send,
+  GitFork,
+  Cpu,
 } from 'lucide-vue-next'
 import {
   usePlaygroundStore,
   type AgentLiveStatus,
   type AgentMessageRecord,
   type AgentRoleArchetype,
+  type ChaosFaultType,
   type CustomAgentProfile,
   type TeamCollaborationMode,
 } from '@/contracts'
@@ -36,6 +45,8 @@ const pStore = usePlaygroundStore()
 const rightTab = ref<'activity' | 'messages'>('activity')
 const approvalComment = ref('')
 const showTeamBuilder = ref(false)
+const directiveText = ref('')
+const selectedStance = ref<string>('')
 
 // Custom Team Builder draft state
 const newTeamName = ref('')
@@ -61,6 +72,8 @@ const MODE_OPTIONS: Array<{
 ]
 
 const SPEED_OPTIONS = [1, 2, 4] as const
+const HOT_SWAP_MODELS = ['mock-fast', 'mock-balanced', 'mock-strong'] as const
+const STANCE_CHIPS = ['严控成本', '质疑假设', '提速交付'] as const
 
 const ROLE_LABELS: Record<AgentRoleArchetype, string> = {
   researcher: 'Researcher',
@@ -125,6 +138,12 @@ const teamMembers = computed<CustomAgentProfile[]>(() => {
     .filter((a): a is CustomAgentProfile => Boolean(a))
 })
 
+const teamSynergies = computed(() =>
+  activeTeam.value
+    ? pStore.computeTeamSynergies(activeTeam.value.member_ids)
+    : []
+)
+
 const availableToAdd = computed<CustomAgentProfile[]>(() => {
   const inTeam = new Set(activeTeam.value?.member_ids ?? [])
   return pStore.agents.filter((a) => !inTeam.has(a.id))
@@ -134,6 +153,18 @@ const selectedAgent = computed<CustomAgentProfile | null>(() => {
   if (pStore.selectedArenaAgentId) {
     const found = agentById.value.get(pStore.selectedArenaAgentId)
     if (found) return found
+  }
+  return teamMembers.value[0] ?? null
+})
+
+// Target agent for Chaos Injection: selected agent, or currently working/thinking agent, or first member
+const chaosTargetAgent = computed<CustomAgentProfile | null>(() => {
+  if (selectedAgent.value) return selectedAgent.value
+  const activeId = Object.values(pStore.arenaNodeStates).find(
+    (s) => s.status === 'working' || s.status === 'thinking'
+  )?.agent_id
+  if (activeId) {
+    return agentById.value.get(activeId) ?? teamMembers.value[0] ?? null
   }
   return teamMembers.value[0] ?? null
 })
@@ -166,8 +197,46 @@ const canTerminate = computed(
     pStore.arenaStatus === 'awaiting_approval'
 )
 
+const recentDeltas = computed(() => pStore.arenaLiveDeltas.slice(-4))
+
 function getMemberStatus(agentId: string): AgentLiveStatus {
   return pStore.arenaNodeStates[agentId]?.status ?? 'idle'
+}
+
+function getEffectiveModel(agent: CustomAgentProfile): string {
+  return pStore.arenaActiveModelOverrides[agent.id] || agent.model_id
+}
+
+function handleHotSwap(agentId: string, event: Event) {
+  const nextModel = (event.target as HTMLSelectElement).value
+  if (!nextModel) return
+  pStore.hotSwapArenaModel(agentId, nextModel)
+}
+
+function handleInjectChaos(faultType: ChaosFaultType) {
+  const target = chaosTargetAgent.value
+  if (!target) return
+  pStore.injectArenaChaos(target.id, faultType)
+}
+
+function handleToggleStance(stance: string) {
+  selectedStance.value = selectedStance.value === stance ? '' : stance
+  if (!directiveText.value.trim() && selectedStance.value) {
+    directiveText.value =
+      stance === '严控成本'
+        ? '请压缩冗长推理，优先采用低成本高性价比方案'
+        : stance === '质疑假设'
+          ? '请深度质疑核心假设，列出最致命的 2 个反例与边界风险'
+          : '请收敛讨论并立即输出可落地的行动清单'
+  }
+}
+
+function handleInjectDirective() {
+  const clean = directiveText.value.trim()
+  if (!clean) return
+  pStore.injectArenaDirective(clean, selectedStance.value || undefined)
+  directiveText.value = ''
+  selectedStance.value = ''
 }
 
 function handleTeamChange(event: Event) {
@@ -272,6 +341,20 @@ function formatMsgTime(ts: number): string {
   const d = new Date(ts > 1e12 ? ts : ts * 1000)
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
 }
+
+function formatDeltaNum(diff: number, unit: string, invertBetter = false): {
+  text: string
+  tone: 'positive' | 'negative' | 'neutral'
+} {
+  if (Math.abs(diff) < 0.00001) return { text: `0${unit}`, tone: 'neutral' }
+  const sign = diff > 0 ? '+' : ''
+  const formatted =
+    unit === '$'
+      ? `${diff > 0 ? '+$' : '-$'}${Math.abs(diff).toFixed(4)}`
+      : `${sign}${Math.round(diff)}${unit}`
+  const good = invertBetter ? diff < 0 : diff > 0
+  return { text: formatted, tone: good ? 'positive' : 'negative' }
+}
 </script>
 
 <template>
@@ -314,7 +397,7 @@ function formatMsgTime(ts: number): string {
             @click="pStore.toggleCollection('team_ids', activeTeam.id)"
           >
             <Bookmark :size="13" />
-            <span>{{ isTeamBookmarked ? '已收藏' : '收藏团队' }}</span>
+            <span>{{ isTeamBookmarked ? '已收藏' : '收藏' }}</span>
           </LabButton>
         </div>
 
@@ -334,7 +417,20 @@ function formatMsgTime(ts: number): string {
           </button>
         </div>
 
-        <span class="mock-clarity-pill mono">Mock Engine</span>
+        <div class="topbar-right-pills">
+          <LabButton
+            size="sm"
+            variant="secondary"
+            class="chaos-demo-btn"
+            :class="{ 'is-demo-active': pStore.chaosDemoActive }"
+            data-testid="launch-chaos-demo-btn"
+            @click="pStore.launchChaosDemo()"
+          >
+            <Flame :size="13" class="demo-flame-icon" />
+            <span>30s Live Chaos Demo</span>
+          </LabButton>
+          <span class="mock-clarity-pill mono">Mock Engine</span>
+        </div>
       </div>
 
       <div class="topbar-row topbar-row--controls">
@@ -433,6 +529,53 @@ function formatMsgTime(ts: number): string {
         </div>
       </div>
 
+      <!-- Live Telemetry + Metric Deltas + Synergy Strip -->
+      <div class="telemetry-synergy-row">
+        <div class="live-telemetry mono-num">
+          <span class="tel-chip">
+            <span class="tel-k">Tokens</span>
+            <span class="tel-v">{{ pStore.arenaLiveTokens }}</span>
+          </span>
+          <span class="tel-chip">
+            <span class="tel-k">耗时</span>
+            <span class="tel-v">{{ pStore.arenaLiveLatencyMs }}ms</span>
+          </span>
+          <span class="tel-chip">
+            <span class="tel-k">成本</span>
+            <span class="tel-v">${{ pStore.arenaLiveCostUsd.toFixed(4) }}</span>
+          </span>
+          <span class="tel-chip">
+            <span class="tel-k">质量</span>
+            <span class="tel-v">{{ pStore.arenaLiveQuality }}/100</span>
+          </span>
+
+          <div v-if="recentDeltas.length > 0" class="delta-pills">
+            <span
+              v-for="d in recentDeltas"
+              :key="d.id"
+              class="delta-pill"
+              :class="`delta-pill--${d.tone}`"
+            >
+              {{ d.delta_text }}
+            </span>
+          </div>
+        </div>
+
+        <div v-if="teamSynergies.length > 0" class="synergy-strip">
+          <span
+            v-for="syn in teamSynergies"
+            :key="syn.id"
+            class="synergy-badge"
+            :class="`synergy-badge--${syn.kind}`"
+            :title="syn.detail"
+          >
+            <span class="syn-dot" />
+            <span>{{ syn.title }}</span>
+            <span class="syn-impact mono">{{ syn.impact_tag }}</span>
+          </span>
+        </div>
+      </div>
+
       <!-- Inline Custom Team Builder Panel -->
       <div v-if="showTeamBuilder" class="team-builder-panel">
         <div class="team-builder__head">
@@ -471,11 +614,7 @@ function formatMsgTime(ts: number): string {
           <div class="lab-field">
             <label class="lab-label" for="tb-leader">团队 Leader</label>
             <select id="tb-leader" v-model="newTeamLeader" class="lab-select">
-              <option
-                v-for="id in newTeamMembers"
-                :key="id"
-                :value="id"
-              >
+              <option v-for="id in newTeamMembers" :key="id" :value="id">
                 {{ agentName(id) }}
               </option>
             </select>
@@ -530,11 +669,11 @@ function formatMsgTime(ts: number): string {
 
     <!-- Asymmetric 3-Pane Arena Workspace -->
     <div class="arena-grid">
-      <!-- Left Rail: Agent Team Roster -->
+      <!-- Left Rail: Agent Team Roster with Live Model Hot-Swap -->
       <aside class="arena-rail arena-rail--left">
         <PanelHeader
           title="Agent Team"
-          :meta="`${teamMembers.length} 成员`"
+          :meta="`${teamMembers.length} 成员 · 支持热切模型`"
         />
 
         <div class="rail-scroll pane-scroll">
@@ -563,7 +702,43 @@ function formatMsgTime(ts: number): string {
 
               <div class="member-card__meta">
                 <span class="role-pill">{{ ROLE_LABELS[member.role] }}</span>
-                <span class="model-pill mono">{{ member.model_id }}</span>
+                <span
+                  v-if="member.skepticism !== undefined"
+                  class="skeptic-mini mono-num"
+                >
+                  质疑 {{ member.skepticism }}
+                </span>
+              </div>
+
+              <!-- Live Model Hot-Swap Selector -->
+              <div class="hotswap-row" @click.stop>
+                <Cpu :size="11" class="hotswap-icon" />
+                <select
+                  class="hotswap-select mono"
+                  :aria-label="`为 ${member.name} 热切换模型`"
+                  :value="getEffectiveModel(member)"
+                  @change="handleHotSwap(member.id, $event)"
+                >
+                  <option
+                    v-for="m in HOT_SWAP_MODELS"
+                    :key="m"
+                    :value="m"
+                  >
+                    {{ m }}
+                  </option>
+                  <option
+                    v-if="!(HOT_SWAP_MODELS as readonly string[]).includes(getEffectiveModel(member))"
+                    :value="getEffectiveModel(member)"
+                  >
+                    {{ getEffectiveModel(member) }}
+                  </option>
+                </select>
+                <span
+                  v-if="pStore.arenaActiveModelOverrides[member.id]"
+                  class="hotswap-tag"
+                >
+                  热切
+                </span>
               </div>
 
               <div class="member-card__foot">
@@ -612,8 +787,92 @@ function formatMsgTime(ts: number): string {
         </div>
       </aside>
 
-      <!-- Center Pane: Approval Gate + Live Simulation Canvas + Outcome Card -->
+      <!-- Center Pane: Chaos Sandbox + Steering + Approval + Live Canvas + Fork Comparison + Outcome -->
       <section class="arena-center">
+        <!-- Chaos Sandbox & Live Human Steering Action Strip -->
+        <div class="live-ops-strip">
+          <div class="chaos-dock">
+            <span class="ops-label">
+              <Zap :size="12" class="chaos-icon" />
+              <span>混沌注入 ({{ chaosTargetAgent?.name ?? '-' }})</span>
+            </span>
+            <div class="chaos-btn-group">
+              <button
+                type="button"
+                class="chaos-btn"
+                data-testid="chaos-crash-btn"
+                :disabled="!chaosTargetAgent"
+                @click="handleInjectChaos('crash_timeout')"
+              >
+                <AlertTriangle :size="11" />
+                <span>崩溃/超时</span>
+              </button>
+              <button
+                type="button"
+                class="chaos-btn"
+                data-testid="chaos-hallucinate-btn"
+                :disabled="!chaosTargetAgent"
+                @click="handleInjectChaos('hallucinate')"
+              >
+                <Flame :size="11" />
+                <span>幻觉/矛盾</span>
+              </button>
+              <button
+                type="button"
+                class="chaos-btn"
+                data-testid="chaos-ratelimit-btn"
+                :disabled="!chaosTargetAgent"
+                @click="handleInjectChaos('rate_limit')"
+              >
+                <Gauge :size="11" />
+                <span>限流抖动</span>
+              </button>
+              <button
+                type="button"
+                class="chaos-btn"
+                data-testid="chaos-budgetcut-btn"
+                :disabled="!chaosTargetAgent"
+                @click="handleInjectChaos('budget_cut')"
+              >
+                <Scissors :size="11" />
+                <span>削减预算</span>
+              </button>
+            </div>
+          </div>
+
+          <form class="steering-dock" @submit.prevent="handleInjectDirective">
+            <div class="stance-chips">
+              <button
+                v-for="st in STANCE_CHIPS"
+                :key="st"
+                type="button"
+                class="stance-chip"
+                :class="{ 'is-active': selectedStance === st }"
+                @click="handleToggleStance(st)"
+              >
+                {{ st }}
+              </button>
+            </div>
+            <input
+              v-model="directiveText"
+              type="text"
+              class="directive-input"
+              aria-label="运行中注入人工指令"
+              placeholder="实时注入指令或立场约束..."
+            />
+            <LabButton
+              type="submit"
+              size="sm"
+              variant="secondary"
+              data-testid="inject-directive-btn"
+              :disabled="directiveText.trim().length === 0"
+            >
+              <Send :size="11" />
+              <span>注入指令</span>
+            </LabButton>
+          </form>
+        </div>
+
         <!-- Pending Human Approval Gate -->
         <div
           v-if="pStore.arenaApproval?.status === 'pending'"
@@ -647,6 +906,73 @@ function formatMsgTime(ts: number): string {
               <span>拒绝并重议</span>
             </LabButton>
           </div>
+        </div>
+
+        <!-- Fork-and-Replay Side-by-Side Comparison Card -->
+        <div
+          v-if="pStore.arenaForkComparison"
+          class="fork-diff-card"
+        >
+          <div class="fork-diff__head">
+            <div class="fork-diff__title">
+              <GitFork :size="13" class="fork-icon" />
+              <span>分叉重演对比 · Fork @ #{{ pStore.arenaForkComparison.fork_from_seq }}</span>
+              <span class="fork-label-pill">{{ pStore.arenaForkComparison.fork_label }}</span>
+            </div>
+            <button
+              type="button"
+              class="fork-close-btn"
+              @click="pStore.clearForkComparison()"
+            >
+              <X :size="13" />
+              <span>关闭对比</span>
+            </button>
+          </div>
+
+          <div class="fork-table-grid mono-num">
+            <div class="fork-col-head">指标</div>
+            <div class="fork-col-head">原运行 (Baseline)</div>
+            <div class="fork-col-head">分叉重演 (Fork)</div>
+            <div class="fork-col-head">变化 Delta</div>
+
+            <div class="fork-k">Tokens</div>
+            <div>{{ pStore.arenaForkComparison.baseline_tokens }}</div>
+            <div>{{ pStore.arenaForkComparison.fork_tokens }}</div>
+            <div
+              :class="`delta-text--${formatDeltaNum(pStore.arenaForkComparison.fork_tokens - pStore.arenaForkComparison.baseline_tokens, ' tok', true).tone}`"
+            >
+              {{ formatDeltaNum(pStore.arenaForkComparison.fork_tokens - pStore.arenaForkComparison.baseline_tokens, ' tok', true).text }}
+            </div>
+
+            <div class="fork-k">耗时 Latency</div>
+            <div>{{ pStore.arenaForkComparison.baseline_duration_ms }}ms</div>
+            <div>{{ pStore.arenaForkComparison.fork_duration_ms }}ms</div>
+            <div
+              :class="`delta-text--${formatDeltaNum(pStore.arenaForkComparison.fork_duration_ms - pStore.arenaForkComparison.baseline_duration_ms, 'ms', true).tone}`"
+            >
+              {{ formatDeltaNum(pStore.arenaForkComparison.fork_duration_ms - pStore.arenaForkComparison.baseline_duration_ms, 'ms', true).text }}
+            </div>
+
+            <div class="fork-k">估算成本</div>
+            <div>${{ pStore.arenaForkComparison.baseline_cost_usd.toFixed(4) }}</div>
+            <div>${{ pStore.arenaForkComparison.fork_cost_usd.toFixed(4) }}</div>
+            <div
+              :class="`delta-text--${formatDeltaNum(pStore.arenaForkComparison.fork_cost_usd - pStore.arenaForkComparison.baseline_cost_usd, '$', true).tone}`"
+            >
+              {{ formatDeltaNum(pStore.arenaForkComparison.fork_cost_usd - pStore.arenaForkComparison.baseline_cost_usd, '$', true).text }}
+            </div>
+
+            <div class="fork-k">质量评分</div>
+            <div>{{ pStore.arenaForkComparison.baseline_quality }}/100</div>
+            <div>{{ pStore.arenaForkComparison.fork_quality }}/100</div>
+            <div
+              :class="`delta-text--${formatDeltaNum(pStore.arenaForkComparison.fork_quality - pStore.arenaForkComparison.baseline_quality, ' 分', false).tone}`"
+            >
+              {{ formatDeltaNum(pStore.arenaForkComparison.fork_quality - pStore.arenaForkComparison.baseline_quality, ' 分', false).text }}
+            </div>
+          </div>
+
+          <p class="fork-diff__summary">{{ pStore.arenaForkComparison.delta_summary }}</p>
         </div>
 
         <LiveSimulationCanvas />
@@ -723,8 +1049,17 @@ function formatMsgTime(ts: number): string {
                   <span class="insp-v">{{ selectedNodeState?.latency_ms ?? 0 }}ms</span>
                 </div>
                 <div class="insp-metric-box">
-                  <span class="insp-k">模型</span>
-                  <span class="insp-v mono">{{ selectedAgent.model_id }}</span>
+                  <span class="insp-k">当前模型</span>
+                  <select
+                    class="insp-model-select mono"
+                    :aria-label="`热切换 ${selectedAgent.name} 模型`"
+                    :value="getEffectiveModel(selectedAgent)"
+                    @change="handleHotSwap(selectedAgent.id, $event)"
+                  >
+                    <option v-for="m in HOT_SWAP_MODELS" :key="m" :value="m">
+                      {{ m }}
+                    </option>
+                  </select>
                 </div>
               </div>
             </div>
@@ -757,12 +1092,58 @@ function formatMsgTime(ts: number): string {
               </div>
             </div>
 
+            <!-- Live Chaos & Directive Audit Trail -->
+            <div v-if="pStore.arenaChaosLog.length > 0" class="inspector-section">
+              <div class="insp-subhead">
+                <AlertTriangle :size="12" class="chaos-icon" />
+                <span>混沌故障记录 ({{ pStore.arenaChaosLog.length }})</span>
+              </div>
+              <div class="chaos-log-list">
+                <div
+                  v-for="ch in [...pStore.arenaChaosLog].reverse().slice(0, 4)"
+                  :key="ch.id"
+                  class="chaos-log-row"
+                >
+                  <div class="chaos-log-row__top">
+                    <span class="mono">{{ agentName(ch.agent_id) }} · {{ ch.fault_type }}</span>
+                    <span
+                      class="chaos-status"
+                      :class="ch.recovered ? 'is-ok' : 'is-fail'"
+                    >
+                      {{ ch.recovered ? '已恢复' : '受损' }}
+                    </span>
+                  </div>
+                  <p class="chaos-log-note">{{ ch.recovery_note || ch.detail }}</p>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="pStore.arenaDirectives.length > 0" class="inspector-section">
+              <div class="insp-subhead">
+                <Send :size="12" />
+                <span>已注入人工指令 ({{ pStore.arenaDirectives.length }})</span>
+              </div>
+              <div class="directive-log-list">
+                <div
+                  v-for="dir in [...pStore.arenaDirectives].reverse().slice(0, 3)"
+                  :key="dir.id"
+                  class="directive-log-row"
+                >
+                  <span v-if="dir.stance" class="stance-pill">{{ dir.stance }}</span>
+                  <span>{{ dir.text }}</span>
+                </div>
+              </div>
+            </div>
+
             <div v-if="selectedNodeState?.error" class="inspector-section insp-error-box">
               <span class="insp-label">异常信息</span>
               <p class="lab-error-text">{{ selectedNodeState.error }}</p>
             </div>
 
-            <div v-if="selectedNodeState && selectedNodeState.tool_calls.length > 0" class="inspector-section">
+            <div
+              v-if="selectedNodeState && selectedNodeState.tool_calls.length > 0"
+              class="inspector-section"
+            >
               <div class="insp-subhead">
                 <Wrench :size="12" />
                 <span>工具调用 ({{ selectedNodeState.tool_calls.length }})</span>
@@ -854,8 +1235,8 @@ function formatMsgTime(ts: number): string {
 .arena-topbar {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 14px;
+  gap: 7px;
+  padding: 8px 14px;
   background-color: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
@@ -865,21 +1246,35 @@ function formatMsgTime(ts: number): string {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
-.team-picker-group {
+.team-picker-group,
+.topbar-right-pills {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
 .team-select {
-  width: 210px;
+  width: 196px;
   height: 30px;
   padding: 0 8px;
   font-size: 12.5px;
+}
+
+.chaos-demo-btn {
+  border-color: var(--status-retrying);
+  color: var(--status-retrying);
+}
+
+.chaos-demo-btn.is-demo-active {
+  background-color: var(--status-retrying-tint);
+}
+
+.demo-flame-icon {
+  color: var(--status-retrying);
 }
 
 .mode-segmented {
@@ -896,24 +1291,20 @@ function formatMsgTime(ts: number): string {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 26px;
-  padding: 0 9px;
+  height: 25px;
+  padding: 0 8px;
   border: 1px solid transparent;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink-secondary);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
   white-space: nowrap;
 }
 
 .mode-btn__cn {
-  font-size: 10.5px;
+  font-size: 10px;
   opacity: 0.78;
-}
-
-.mode-btn:hover {
-  color: var(--ink-primary);
 }
 
 .mode-btn.is-active {
@@ -925,19 +1316,19 @@ function formatMsgTime(ts: number): string {
 
 .mock-clarity-pill {
   height: 24px;
-  padding: 0 9px;
+  padding: 0 8px;
   display: inline-flex;
   align-items: center;
   border-radius: var(--radius-pill);
   background-color: var(--status-ready-tint);
   color: var(--status-ready);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
 }
 
 .goal-input-wrap {
   flex: 1;
-  min-width: 220px;
+  min-width: 190px;
 }
 
 .arena-goal-input {
@@ -946,29 +1337,30 @@ function formatMsgTime(ts: number): string {
   font-size: 12.5px;
 }
 
-.param-strip {
+.param-strip,
+.transport-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .budget-inline {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--ink-secondary);
 }
 
 .budget-input {
-  width: 68px;
+  width: 62px;
   height: 28px;
   padding: 0 6px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-well);
   color: var(--ink-primary);
-  font-size: 11.5px;
+  font-size: 11px;
 }
 
 .speed-pills {
@@ -982,7 +1374,7 @@ function formatMsgTime(ts: number): string {
 
 .speed-pill {
   height: 24px;
-  padding: 0 7px;
+  padding: 0 6px;
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
@@ -1006,7 +1398,7 @@ function formatMsgTime(ts: number): string {
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-well);
   color: var(--ink-secondary);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
 }
 
@@ -1016,10 +1408,113 @@ function formatMsgTime(ts: number): string {
   color: var(--status-waiting);
 }
 
-.transport-actions {
+/* Telemetry & Team Synergy Row */
+.telemetry-synergy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 5px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.live-telemetry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tel-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 11.5px;
+}
+
+.tel-k {
+  color: var(--ink-muted);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+}
+
+.tel-v {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.delta-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.delta-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+}
+
+.delta-pill--positive {
+  background-color: var(--status-completed-tint);
+  color: var(--status-completed);
+}
+
+.delta-pill--negative {
+  background-color: var(--status-failed-tint);
+  color: var(--status-failed);
+}
+
+.delta-pill--neutral {
+  background-color: var(--bg-well);
+  color: var(--ink-secondary);
+}
+
+.synergy-strip {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
+}
+
+.synergy-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.synergy-badge--synergy {
+  background-color: var(--status-completed-tint);
+  color: var(--status-completed);
+}
+
+.synergy-badge--resilience {
+  background-color: var(--status-ready-tint);
+  color: var(--status-ready);
+}
+
+.synergy-badge--conflict {
+  background-color: var(--status-retrying-tint);
+  color: var(--status-retrying);
+}
+
+.syn-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background-color: currentColor;
+}
+
+.syn-impact {
+  font-size: 9.5px;
+  opacity: 0.85;
 }
 
 /* Custom Team Builder Inline Panel */
@@ -1151,22 +1646,15 @@ function formatMsgTime(ts: number): string {
 }
 
 .member-card {
-  padding: 10px 11px;
+  padding: 9px 10px;
   border-radius: var(--radius-card);
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
   cursor: pointer;
-  transition:
-    border-color var(--transition-fast),
-    background-color var(--transition-fast);
-}
-
-.member-card:hover {
-  border-color: var(--border-active);
 }
 
 .member-card.is-selected {
@@ -1184,7 +1672,7 @@ function formatMsgTime(ts: number): string {
 .member-card__identity {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
 }
 
@@ -1206,15 +1694,15 @@ function formatMsgTime(ts: number): string {
 }
 
 .member-handle {
-  font-size: 10.5px;
+  font-size: 10px;
   color: var(--ink-muted);
   white-space: nowrap;
 }
 
 .status-tag {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
-  padding: 2px 7px;
+  padding: 2px 6px;
   border-radius: var(--radius-pill);
   background-color: var(--status-pending-tint);
   color: var(--status-pending);
@@ -1255,11 +1743,10 @@ function formatMsgTime(ts: number): string {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
 }
 
 .role-pill {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   padding: 2px 7px;
   border-radius: var(--radius-pill);
@@ -1267,9 +1754,41 @@ function formatMsgTime(ts: number): string {
   color: var(--role-color);
 }
 
-.model-pill {
-  font-size: 10.5px;
+.skeptic-mini {
+  font-size: 10px;
   color: var(--ink-muted);
+}
+
+.hotswap-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.hotswap-icon {
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+.hotswap-select {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-well);
+  color: var(--ink-primary);
+  font-size: 10.5px;
+}
+
+.hotswap-tag {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent-tint);
+  color: var(--accent-primary);
 }
 
 .member-card__foot {
@@ -1277,7 +1796,6 @@ function formatMsgTime(ts: number): string {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding-top: 2px;
 }
 
 .leader-btn {
@@ -1337,14 +1855,219 @@ function formatMsgTime(ts: number): string {
   background-color: var(--bg-canvas);
 }
 
+/* Chaos Dock & Human Steering Strip */
+.live-ops-strip {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 12px;
+  background-color: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.chaos-dock {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ops-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.chaos-icon {
+  color: var(--status-retrying);
+}
+
+.chaos-btn-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.chaos-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--danger-border);
+  background-color: var(--danger-bg);
+  color: var(--danger-ink);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.chaos-btn:hover:not(:disabled) {
+  border-color: var(--status-failed);
+}
+
+.chaos-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.steering-dock {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.stance-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.stance-chip {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.stance-chip.is-active {
+  background-color: var(--accent-tint);
+  border-color: var(--accent-border);
+  color: var(--accent-primary);
+}
+
+.directive-input {
+  flex: 1;
+  min-width: 140px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 11.5px;
+}
+
+.directive-input:focus {
+  outline: none;
+  border-color: var(--accent-primary);
+}
+
+/* Fork Comparison Card */
+.fork-diff-card {
+  flex-shrink: 0;
+  padding: 9px 12px;
+  background-color: var(--bg-surface);
+  border-bottom: 1px solid var(--accent-border);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.fork-diff__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fork-diff__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.fork-icon {
+  color: var(--accent-primary);
+}
+
+.fork-label-pill {
+  font-size: 10.5px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent-tint);
+  color: var(--accent-primary);
+}
+
+.fork-close-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-well);
+  color: var(--ink-secondary);
+  font-size: 11px;
+}
+
+.fork-table-grid {
+  display: grid;
+  grid-template-columns: 96px repeat(3, minmax(0, 1fr));
+  gap: 4px 8px;
+  font-size: 11px;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  background-color: var(--bg-well);
+}
+
+.fork-col-head {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  font-family: var(--font-sans);
+}
+
+.fork-k {
+  color: var(--ink-secondary);
+  font-family: var(--font-sans);
+}
+
+.delta-text--positive {
+  color: var(--status-completed);
+  font-weight: 600;
+}
+
+.delta-text--negative {
+  color: var(--status-failed);
+  font-weight: 600;
+}
+
+.delta-text--neutral {
+  color: var(--ink-muted);
+}
+
+.fork-diff__summary {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  line-height: 1.4;
+}
+
+/* Pending Approval */
 .arena-approval-banner {
   flex-shrink: 0;
-  padding: 10px 14px;
+  padding: 9px 14px;
   background-color: var(--status-waiting-tint);
   border-bottom: 1px solid var(--status-waiting);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
 }
 
 .approval-head {
@@ -1389,7 +2112,7 @@ function formatMsgTime(ts: number): string {
 .approval-desc {
   font-size: 12px;
   color: var(--ink-secondary);
-  line-height: 1.45;
+  line-height: 1.4;
 }
 
 .approval-controls {
@@ -1407,13 +2130,13 @@ function formatMsgTime(ts: number): string {
 
 .outcome-strip {
   flex-shrink: 0;
-  padding: 10px 14px;
+  padding: 8px 14px;
   background-color: var(--bg-surface);
   border-top: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  max-height: 120px;
+  gap: 4px;
+  max-height: 104px;
   overflow-y: auto;
 }
 
@@ -1435,7 +2158,7 @@ function formatMsgTime(ts: number): string {
 
 .outcome-strip__badge {
   margin-left: auto;
-  font-size: 10.5px;
+  font-size: 10px;
   padding: 1px 7px;
   border-radius: var(--radius-pill);
   background-color: var(--status-completed-tint);
@@ -1445,7 +2168,7 @@ function formatMsgTime(ts: number): string {
 .outcome-strip__body {
   font-size: 12px;
   color: var(--ink-secondary);
-  line-height: 1.5;
+  line-height: 1.45;
   white-space: pre-wrap;
 }
 
@@ -1480,7 +2203,7 @@ function formatMsgTime(ts: number): string {
 }
 
 .inspector-section {
-  padding: 12px 14px;
+  padding: 11px 13px;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
@@ -1501,7 +2224,7 @@ function formatMsgTime(ts: number): string {
 }
 
 .insp-name {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--ink-primary);
 }
@@ -1519,7 +2242,7 @@ function formatMsgTime(ts: number): string {
 }
 
 .insp-metric-box {
-  padding: 6px 8px;
+  padding: 6px 7px;
   border-radius: var(--radius-control);
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -1538,9 +2261,17 @@ function formatMsgTime(ts: number): string {
   font-size: 11.5px;
   font-weight: 600;
   color: var(--ink-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.insp-model-select {
+  width: 100%;
+  height: 20px;
+  border: none;
+  background: transparent;
+  color: var(--accent-primary);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 0;
 }
 
 .insp-label {
@@ -1550,7 +2281,7 @@ function formatMsgTime(ts: number): string {
 }
 
 .insp-text {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--ink-primary);
   line-height: 1.45;
 }
@@ -1562,7 +2293,7 @@ function formatMsgTime(ts: number): string {
 }
 
 .rel-chip {
-  font-size: 11px;
+  font-size: 10.5px;
   padding: 2px 7px;
   border-radius: var(--radius-pill);
   background-color: var(--bg-surface);
@@ -1579,10 +2310,75 @@ function formatMsgTime(ts: number): string {
   color: var(--ink-primary);
 }
 
+.chaos-log-list,
+.directive-log-list,
 .tool-call-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.chaos-log-row {
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.chaos-log-row__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--ink-primary);
+}
+
+.chaos-status {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+}
+
+.chaos-status.is-ok {
+  background-color: var(--status-completed-tint);
+  color: var(--status-completed);
+}
+
+.chaos-status.is-fail {
+  background-color: var(--status-failed-tint);
+  color: var(--status-failed);
+}
+
+.chaos-log-note {
+  font-size: 11px;
+  color: var(--ink-secondary);
+  line-height: 1.4;
+}
+
+.directive-log-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  padding: 5px 8px;
+  border-radius: var(--radius-control);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.stance-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent-tint);
+  color: var(--accent-primary);
+  flex-shrink: 0;
 }
 
 .tool-call-row {
@@ -1623,11 +2419,11 @@ function formatMsgTime(ts: number): string {
   border-radius: var(--radius-panel);
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ink-secondary);
   line-height: 1.5;
   white-space: pre-wrap;
-  max-height: 130px;
+  max-height: 120px;
   overflow-y: auto;
 }
 
@@ -1707,11 +2503,11 @@ function formatMsgTime(ts: number): string {
 
 @media (max-width: 1360px) {
   .arena-grid {
-    grid-template-columns: 238px minmax(0, 1fr) 310px;
+    grid-template-columns: 232px minmax(0, 1fr) 304px;
   }
 
   .team-select {
-    width: 176px;
+    width: 164px;
   }
 }
 </style>

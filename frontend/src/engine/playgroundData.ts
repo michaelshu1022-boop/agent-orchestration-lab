@@ -5,6 +5,7 @@ import type {
   CustomAgentProfile,
   DiscoveryFeaturedItem,
   StrategyType,
+  TeamSynergyBadge,
 } from '@/contracts'
 
 export interface StrategyMetaInfo {
@@ -90,6 +91,7 @@ export const OFFICIAL_AGENTS: CustomAgentProfile[] = [
     model_id: 'mock-fast',
     temperature: 0.25,
     reasoning_effort: 'medium',
+    skepticism: 55,
     skills: ['web_search', 'file_analysis'],
     custom_tools: ['market_index_lookup'],
     memory_enabled: true,
@@ -116,6 +118,7 @@ export const OFFICIAL_AGENTS: CustomAgentProfile[] = [
     model_id: 'mock-strong',
     temperature: 0.45,
     reasoning_effort: 'high',
+    skepticism: 62,
     skills: ['file_analysis'],
     custom_tools: ['scenario_matrix_builder'],
     memory_enabled: true,
@@ -142,6 +145,7 @@ export const OFFICIAL_AGENTS: CustomAgentProfile[] = [
     model_id: 'mock-balanced',
     temperature: 0.2,
     reasoning_effort: 'medium',
+    skepticism: 32,
     skills: ['code_execution', 'custom_tools'],
     custom_tools: ['sandbox_runner', 'artifact_packer'],
     memory_enabled: true,
@@ -168,6 +172,7 @@ export const OFFICIAL_AGENTS: CustomAgentProfile[] = [
     model_id: 'mock-strong',
     temperature: 0.3,
     reasoning_effort: 'high',
+    skepticism: 88,
     skills: ['file_analysis', 'code_execution'],
     custom_tools: ['diff_auditor'],
     memory_enabled: true,
@@ -194,6 +199,7 @@ export const OFFICIAL_AGENTS: CustomAgentProfile[] = [
     model_id: 'mock-strong',
     temperature: 0.15,
     reasoning_effort: 'high',
+    skepticism: 78,
     skills: ['file_analysis'],
     custom_tools: ['rubric_scorer'],
     memory_enabled: true,
@@ -220,6 +226,7 @@ export const OFFICIAL_AGENTS: CustomAgentProfile[] = [
     model_id: 'mock-balanced',
     temperature: 0.3,
     reasoning_effort: 'medium',
+    skepticism: 48,
     skills: ['web_search', 'file_analysis'],
     custom_tools: ['dispatch_tracker'],
     memory_enabled: true,
@@ -306,76 +313,250 @@ export const DEFAULT_CHALLENGES: ChallengeItem[] = [
   {
     id: 'ch-market-3agents',
     title: '三角色协同市场研究',
-    description: '使用至少 3 个不同职能 Agent 在 Arena 完成一次完整的市场或竞品研究协作。',
-    objective: '在 Agent Arena 启动包含 >= 3 名成员的团队并完整运行至 completed。',
-    requirements: ['团队成员数量 >= 3', '运行完整结束无中断', '观察至少 2 次 Agent 间消息移交'],
-    evaluation_criteria: 'Arena 完成一次 >= 3 名成员的真实事件流运行。',
+    description: '使用至少 3 个不同职能 Agent 在 Arena 完成一次高质且低成本的市场研究协作。',
+    objective: '在 Agent Arena 启动 >= 3 名成员的团队，达成高质量且成本 <= $0.015。',
+    requirements: ['团队成员数量 >= 3', '综合质量分 >= 85', '估算成本 <= $0.015'],
+    evaluation_criteria: '完成一次 >= 3 名成员的 Arena 运行并满足质量与成本约束。',
     category: 'daily',
     target_module: 'arena',
     preset_action: 'arena:team-product-lab',
     completed: false,
+    stars: 0,
+    constraints: [
+      { id: 'c-agents', type: 'min_agents', label: '团队成员数', target: 3, unit: '名' },
+      { id: 'c-qual', type: 'min_quality', label: '综合质量分', target: 85, unit: '分' },
+      { id: 'c-cost', type: 'max_cost_usd', label: '估算成本', target: 0.015, unit: 'USD' },
+    ],
+    star_thresholds: {
+      two_star: '质量 >= 90 且成本 <= $0.012',
+      three_star: '质量 >= 93 且成本 <= $0.009',
+    },
+    reward: {
+      id: 'reward-pro-quant-researcher',
+      title: '高阶量化研究员模板',
+      kind: 'pro_archetype',
+      description: '解锁擅长多源基准对齐与低幻觉验证的高阶 Researcher 配置模板。',
+    },
   },
   {
     id: 'ch-debate-2agents',
     title: '多视角辩论与 Judge 裁决',
-    description: '在 Debate 模式下组织正反方展开交叉论证，并由 Judge 输出最终裁决报告。',
-    objective: '在 Agent Arena 以 Debate 模式运行完成并生成裁决结论。',
-    requirements: ['协作模式为 Debate', '包含辩论/质询消息交互', '运行完成并产生裁决结果'],
-    evaluation_criteria: '完成一次 mode === "debate" 的 Arena 运行。',
+    description: '在 Debate 模式下组织正反方展开交叉论证，并在限定延迟内由 Judge 输出高分裁决。',
+    objective: '以 Debate 模式完成辩论并满足质量 >= 88、总耗时 <= 6500ms。',
+    requirements: ['协作模式为 Debate', '综合质量分 >= 88', '总耗时 <= 6500ms'],
+    evaluation_criteria: '完成 Debate 模式运行且质量与延迟约束全部通过。',
     category: 'daily',
     target_module: 'arena',
     preset_action: 'arena:team-debate-council',
     completed: false,
+    stars: 0,
+    constraints: [
+      { id: 'c-debate', type: 'require_debate', label: 'Debate 辩论模式', target: true },
+      { id: 'c-qual', type: 'min_quality', label: '裁决质量分', target: 88, unit: '分' },
+      { id: 'c-lat', type: 'max_latency_ms', label: '总执行耗时', target: 6500, unit: 'ms' },
+    ],
+    star_thresholds: {
+      two_star: '质量 >= 92 且耗时 <= 4500ms',
+      three_star: '质量 >= 95 且耗时 <= 3200ms',
+    },
+    reward: {
+      id: 'reward-red-blue-debate',
+      title: '红蓝对抗辩论脚本',
+      kind: 'chaos_preset',
+      description: '解锁双视角深度质询与幻觉自检辩论实验预设。',
+    },
   },
   {
     id: 'ch-parallel-speed',
-    title: '并行策略速度对比实验',
-    description: '在 Strategy Lab 中运行包含 Parallel 策略的多策略对照实验，观察并行加速与成本权衡。',
-    objective: '在 Strategy Lab 选择包含 parallel 在内的至少 2 种策略并完成一次对比运行。',
-    requirements: ['至少选择 2 种编排策略', '包含 Parallel 策略', '检查 7 项对比指标'],
-    evaluation_criteria: '完成一次包含 parallel 策略的多策略对比实验。',
+    title: '双轨竞速：击败 Sequential 基准',
+    description: '在 Strategy Lab 的双轨实时竞速中，使用 Parallel 等策略击败 Sequential 基准线并控制耗时。',
+    objective: '在 Head-to-Head Live Race 中击败 Sequential 基准且耗时 <= 2600ms。',
+    requirements: ['参与双轨实时竞速', '胜出并击败基准策略', '胜出赛道耗时 <= 2600ms'],
+    evaluation_criteria: '在 Strategy Lab 完成双轨竞速并满足胜出与耗时约束。',
     category: 'daily',
     target_module: 'strategy',
-    preset_action: 'strategy:parallel-vs-sequential',
+    preset_action: 'strategy:race-parallel-vs-sequential',
     completed: false,
+    stars: 0,
+    constraints: [
+      { id: 'c-beat', type: 'beat_baseline', label: '击败 Sequential 基准', target: true },
+      { id: 'c-lat', type: 'max_latency_ms', label: '胜出赛道耗时', target: 2600, unit: 'ms' },
+    ],
+    star_thresholds: {
+      two_star: '耗时 <= 2200ms 且质量 >= 86',
+      three_star: '耗时 <= 1850ms 且质量 >= 89',
+    },
+    reward: {
+      id: 'reward-low-latency-recipe',
+      title: '低延迟并行配方',
+      kind: 'strategy_recipe',
+      description: '解锁针对实时响应场景优化的 Parallel + Fast Model 组合配方。',
+    },
   },
   {
     id: 'ch-token-budget',
-    title: '低预算精益协作挑战',
-    description: '在严格限定 Token 预算（<= 3500 tokens）内完成一次高质量的 Arena 团队协作。',
-    objective: '将 Arena Token 预算设为 <= 3500 并成功跑完一次协作任务。',
-    requirements: ['Arena Token 预算 <= 3500', '总消耗未超预算上限', '任务状态达到 completed'],
-    evaluation_criteria: '在 budget <= 3500 条件下成功完成 Arena 运行。',
+    title: '精益成本控管极限挑战',
+    description: '通过热切换轻量模型或约束预算，在估算成本 <= $0.008 内完成高质量 Arena 协作。',
+    objective: '完成一次 Arena 团队协作，估算成本 <= $0.008 且质量分 >= 80。',
+    requirements: ['估算成本 <= $0.008', '综合质量分 >= 80', '可运行中热切换模型优化成本'],
+    evaluation_criteria: '在成本 <= $0.008 与质量 >= 80 约束下完成 Arena 运行。',
     category: 'stage',
     target_module: 'arena',
     preset_action: 'arena:low-budget',
     completed: false,
+    stars: 0,
+    constraints: [
+      { id: 'c-cost', type: 'max_cost_usd', label: '估算成本上限', target: 0.008, unit: 'USD' },
+      { id: 'c-qual', type: 'min_quality', label: '最低质量分', target: 80, unit: '分' },
+    ],
+    star_thresholds: {
+      two_star: '成本 <= $0.005 且质量 >= 86',
+      three_star: '成本 <= $0.003 且质量 >= 89',
+    },
+    reward: {
+      id: 'reward-lean-cost-recipe',
+      title: '极致成本控制配方',
+      kind: 'strategy_recipe',
+      description: '解锁低预算高性价比的多角色模型混排配方。',
+    },
   },
   {
     id: 'ch-self-check-team',
-    title: '组建自检闭环自定义团队',
-    description: '创建一个包含 Critic 或 Judge 的自定义团队，并完成一次带质量审查的闭环运行。',
-    objective: '在 Arena 新建含 Critic/Judge 角色的自定义团队并跑完一次任务。',
-    requirements: ['创建自定义 Agent Team', '包含 Critic 或 Judge 角色', '完成至少 1 次团队运行'],
-    evaluation_criteria: '使用新建自定义团队（含 critic/judge）完成 Arena 运行。',
+    title: '混沌压测：注入崩溃并成功自愈',
+    description: '在 Arena 运行期间主动注入崩溃/超时故障（或运行 30s 混沌演示），验证团队自愈存活。',
+    objective: '在运行中触发至少 1 次混沌崩溃注入并最终成功完成（质量 >= 82）。',
+    requirements: ['运行期间注入故障（崩溃/超时）', '团队触发恢复并成功完成', '综合质量分 >= 82'],
+    evaluation_criteria: '经历至少 1 次注入崩溃后成功完成运行且质量 >= 82。',
     category: 'stage',
     target_module: 'arena',
-    preset_action: 'arena:new-team',
+    preset_action: 'arena:chaos-survival',
     completed: false,
+    stars: 0,
+    constraints: [
+      { id: 'c-crash', type: 'survive_injected_crash', label: '经历崩溃注入并存活', target: true },
+      { id: 'c-qual', type: 'min_quality', label: '恢复后质量分', target: 82, unit: '分' },
+    ],
+    star_thresholds: {
+      two_star: '存活且质量 >= 88',
+      three_star: '存活且质量 >= 92 无降级损失',
+    },
+    reward: {
+      id: 'reward-chaos-suite',
+      title: '混沌工程压测套件',
+      kind: 'chaos_preset',
+      description: '解锁多故障组合压测与韧性恢复演练预设。',
+    },
   },
   {
     id: 'ch-custom-agent',
-    title: '工坊打造专属 Agent 角色',
-    description: '在 Agent Workshop 通过 5 步向导配置身份、智能、技能、记忆与行为规范并保存。',
-    objective: '完成 5 步创建流程并保存至少 1 个自定义 Agent Profile。',
-    requirements: ['填写名称与角色定位', '选择模型与技能组合', '保存至「我的 Agent」收藏'],
-    evaluation_criteria: '成功创建一个新的自定义 CustomAgentProfile。',
+    title: '工坊打造并沙盒实测专属角色',
+    description: '在 Agent Workshop 调节质疑度、模型与技能，完成 5 步创建并进行 1-Click 沙盒试跑。',
+    objective: '创建自定义 Agent Profile 并运行 1-Click 沙盒试跑验证韧性。',
+    requirements: ['完成 5 步创建并保存角色', '调节质疑度与容错策略', '执行 1-Click 沙盒试跑'],
+    evaluation_criteria: '创建至少 1 个自定义角色并完成沙盒试跑或 Arena 实战。',
     category: 'stage',
     target_module: 'workshop',
     preset_action: 'workshop:create',
     completed: false,
+    stars: 0,
+    constraints: [
+      { id: 'c-custom', type: 'require_custom_agent', label: '创建自定义角色并试跑', target: true },
+    ],
+    star_thresholds: {
+      two_star: '创建角色并运行沙盒试跑',
+      three_star: '创建角色并通过崩溃压力沙盒测试',
+    },
+    reward: {
+      id: 'reward-custom-tuning-pack',
+      title: '自定义角色高级调优包',
+      kind: 'pro_archetype',
+      description: '解锁高质疑度审校与多技能组合的进阶调优参数预设。',
+    },
   },
 ]
+
+/**
+ * Dynamically computes Team Synergy, Conflict & Resilience badges from real member traits.
+ */
+export function computeTeamSynergiesFromAgents(
+  members: CustomAgentProfile[]
+): TeamSynergyBadge[] {
+  const badges: TeamSynergyBadge[] = []
+  if (members.length === 0) return badges
+
+  const hasRole = (role: CustomAgentProfile['role']) =>
+    members.some((m) => m.role === role)
+  const avgSkepticism =
+    members.reduce((acc, m) => acc + (m.skepticism ?? 50), 0) / members.length
+  const maxTemp = Math.max(...members.map((m) => m.temperature))
+  const maxSkepticism = Math.max(...members.map((m) => m.skepticism ?? 50))
+  const strongCount = members.filter((m) => m.model_id.includes('strong')).length
+  const resilientAll = members.every(
+    (m) => m.failure_handling === 'retry' || m.failure_handling === 'fallback'
+  )
+
+  if (hasRole('researcher') && hasRole('strategist')) {
+    badges.push({
+      id: 'syn-evidence-strategy',
+      kind: 'synergy',
+      title: '证据驱动策略',
+      detail: 'Researcher 提供事实底座与基准，Strategist 直接基于证据制定路线。',
+      impact_tag: '+6 质量',
+    })
+  }
+
+  if (hasRole('critic') || avgSkepticism >= 72) {
+    badges.push({
+      id: 'res-skeptic-shield',
+      kind: 'resilience',
+      title: '强质疑防线',
+      detail: `团队平均质疑度 ${Math.round(avgSkepticism)}，可自动拦截幻觉注入与口径矛盾。`,
+      impact_tag: '幻觉拦截',
+    })
+  }
+
+  if (maxTemp >= 0.65 && maxSkepticism >= 75) {
+    badges.push({
+      id: 'conf-creative-critic',
+      kind: 'conflict',
+      title: '创意张力 × 严苛审校',
+      detail: '高温度发散与高质疑审校并存，激发更深辩论并提升上限，但会增加耗时。',
+      impact_tag: '+质量 / +耗时',
+    })
+  }
+
+  if (strongCount >= 2) {
+    badges.push({
+      id: 'syn-heavy-reasoning',
+      kind: 'synergy',
+      title: '重型推理阵容',
+      detail: `${strongCount} 位成员配置 mock-strong 模型，复杂推理准确率更高但单次成本更高。`,
+      impact_tag: '+质量 / 高成本',
+    })
+  }
+
+  if (resilientAll) {
+    badges.push({
+      id: 'res-auto-heal',
+      kind: 'resilience',
+      title: '故障自愈配置',
+      detail: '全部成员均启用 retry/fallback 容错策略，面对崩溃或限流可自动恢复。',
+      impact_tag: '抗崩溃存活',
+    })
+  }
+
+  if (badges.length === 0) {
+    badges.push({
+      id: 'syn-balanced-crew',
+      kind: 'synergy',
+      title: '均衡协作编队',
+      detail: '成员模型与性格配置均衡，适合快速验证常规协作流程。',
+      impact_tag: '均衡基线',
+    })
+  }
+
+  return badges
+}
 
 export const DEFAULT_ACHIEVEMENTS: AchievementItem[] = [
   {

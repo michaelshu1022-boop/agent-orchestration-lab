@@ -1,23 +1,38 @@
 import { reactive, watch } from 'vue'
 import type {
   AchievementItem,
+  ActiveMissionState,
   AgentExecutionEvent,
   AgentLiveNodeState,
   AgentMessageRecord,
   AgentTeam,
   ArenaApprovalRequest,
+  ArenaChaosEvent,
+  ArenaDirective,
+  ArenaForkComparison,
+  ArenaMetricDelta,
   ArenaRunRecord,
   ArenaRunStatus,
+  ArenaTimelineSnapshot,
   ChallengeItem,
+  ChaosFaultType,
   CustomAgentProfile,
   LabStore,
+  MissionConstraint,
+  MissionConstraintStatus,
   PlaygroundCollections,
   PlaygroundStore,
+  RaceLaneConfig,
+  RaceLaneId,
+  RaceLaneLiveState,
   SavedBestStrategy,
   StrategyExperimentRecord,
+  StrategyRaceState,
   StrategyType,
   TeamCollaborationMode,
+  TeamSynergyBadge,
   ThemeMode,
+  WorkshopSandboxResult,
 } from '@/contracts'
 import {
   DEFAULT_ACHIEVEMENTS,
@@ -26,11 +41,18 @@ import {
   OFFICIAL_AGENTS,
   OFFICIAL_TEAMS,
   PlaygroundMockEngine,
+  STRATEGY_META_LIST,
+  computeTeamSynergiesFromAgents,
   deepClone,
+  playCue,
+  runConcurrentStrategyRace,
+  runDeterministicForkReplay,
   runStrategyBatch,
+  runWorkshopSandbox,
 } from '@/engine'
 
 const STORAGE_KEY_THEME = 'aol-v1-theme'
+const STORAGE_KEY_SOUND = 'aol-v1-sound'
 const STORAGE_KEY_PLAYGROUND = 'aol-v1-playground'
 
 interface PersistedPlaygroundData {
@@ -41,6 +63,9 @@ interface PersistedPlaygroundData {
   strategyHistory?: StrategyExperimentRecord[]
   savedBestStrategies?: SavedBestStrategy[]
   completedChallenges?: Record<string, number>
+  challengeStars?: Record<string, 0 | 1 | 2 | 3>
+  challengeBestScores?: Record<string, number>
+  unlockedRewardIds?: string[]
   achievementsState?: Record<
     string,
     { unlocked: boolean; unlocked_at?: number; progress_current: number }
@@ -55,6 +80,24 @@ function readInitialTheme(): ThemeMode {
     return stored === 'dark' ? 'dark' : 'light'
   } catch {
     return 'light'
+  }
+}
+
+function readInitialSound(): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return window.localStorage.getItem(STORAGE_KEY_SOUND) === 'true'
+  } catch {
+    return false
+  }
+}
+
+function saveSoundPreference(enabled: boolean): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(STORAGE_KEY_SOUND, enabled ? 'true' : 'false')
+  } catch {
+    // Ignore storage quota errors
   }
 }
 
@@ -139,12 +182,60 @@ function buildInitialNodeStates(
   return states
 }
 
+function createInitialRaceLane(
+  lane: RaceLaneId,
+  strategy: StrategyType,
+  team: AgentTeam
+): RaceLaneLiveState {
+  const meta = STRATEGY_META_LIST.find((m) => m.id === strategy)
+  return {
+    lane,
+    label: meta ? `${meta.label} · ${meta.cnLabel}` : strategy,
+    strategy,
+    team_id: team.id,
+    team_name: team.name,
+    status: 'idle',
+    progress_pct: 0,
+    current_step_label: '等待发车',
+    active_agent_name: '-',
+    execution_time_ms: 0,
+    token_consumption: 0,
+    estimated_cost_usd: 0,
+    quality_score: 0,
+    agent_calls: 0,
+    error_count: 0,
+    events: [],
+    summary: '',
+  }
+}
+
+function createEmptyWorkshopSandbox(): WorkshopSandboxResult {
+  return {
+    running: false,
+    events: [],
+    sample_message: '',
+    tool_used: '',
+    tokens: 0,
+    latency_ms: 0,
+    estimated_cost_usd: 0,
+    chaos_survived: true,
+    resilience_note: '',
+  }
+}
+
+function formatConstraintTarget(c: MissionConstraint): string {
+  if (typeof c.target === 'boolean') return '需达成'
+  if (c.type === 'max_cost_usd') return `<= $${c.target}`
+  if (c.type === 'max_latency_ms') return `<= ${c.target}ms`
+  return `>= ${c.target}${c.unit ? c.unit : ''}`
+}
+
 export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
   const saved = loadSavedPlayground()
   const initialTheme = readInitialTheme()
+  const initialSound = readInitialSound()
   applyThemeToDom(initialTheme)
 
-  // Merge official + saved custom agents
   const officialAgents = deepClone(OFFICIAL_AGENTS)
   const usageMap = saved?.agentUsageMap ?? {}
   for (const ag of officialAgents) {
@@ -155,7 +246,6 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
     : []
   const initialAgents: CustomAgentProfile[] = [...officialAgents, ...savedCustomAgents]
 
-  // Merge official + saved custom teams
   const officialTeams = deepClone(OFFICIAL_TEAMS)
   const savedCustomTeams = Array.isArray(saved?.customTeams)
     ? deepClone(saved.customTeams)
@@ -163,13 +253,17 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
   const initialTeams: AgentTeam[] = [...officialTeams, ...savedCustomTeams]
   const defaultTeam = initialTeams[0]!
 
-  // Restore challenges & achievements
   const initialChallenges: ChallengeItem[] = deepClone(DEFAULT_CHALLENGES).map((ch) => {
     const completedAt = saved?.completedChallenges?.[ch.id]
-    if (completedAt) {
-      return { ...ch, completed: true, completed_at: completedAt }
+    const savedStars = saved?.challengeStars?.[ch.id]
+    const savedBest = saved?.challengeBestScores?.[ch.id]
+    return {
+      ...ch,
+      completed: Boolean(completedAt),
+      completed_at: completedAt,
+      stars: savedStars ?? (completedAt ? 1 : 0),
+      best_score: savedBest,
     }
-    return ch
   })
 
   const initialAchievements: AchievementItem[] = deepClone(DEFAULT_ACHIEVEMENTS).map((ach) => {
@@ -201,8 +295,15 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
         experiment_ids: [],
       }
 
+  const initialUnlockedRewards: string[] = Array.isArray(saved?.unlockedRewardIds)
+    ? [...saved.unlockedRewardIds]
+    : []
+
   const engine = new PlaygroundMockEngine()
   let activeArenaStartedAt = 0
+  let sandboxRanWithChaos = false
+  let sandboxCreatedAgentCount = savedCustomAgents.length
+  let deltaSeq = 0
 
   function persistAll(): void {
     const customAgents = store.agents.filter((a) => !a.is_official)
@@ -213,8 +314,12 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
     const customTeams = store.teams.filter((t) => !t.is_official)
 
     const completedChallenges: Record<string, number> = {}
+    const challengeStars: Record<string, 0 | 1 | 2 | 3> = {}
+    const challengeBestScores: Record<string, number> = {}
     for (const ch of store.challenges) {
       if (ch.completed) completedChallenges[ch.id] = ch.completed_at ?? Date.now()
+      if (ch.stars) challengeStars[ch.id] = ch.stars
+      if (ch.best_score !== undefined) challengeBestScores[ch.id] = ch.best_score
     }
 
     const achievementsState: PersistedPlaygroundData['achievementsState'] = {}
@@ -234,18 +339,66 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       strategyHistory: deepClone(store.strategyHistory.slice(0, 12)),
       savedBestStrategies: deepClone(store.savedBestStrategies.slice(0, 20)),
       completedChallenges,
+      challengeStars,
+      challengeBestScores,
+      unlockedRewardIds: [...store.unlockedRewardIds],
       achievementsState,
       collections: deepClone(store.collections),
     })
   }
 
-  function completeChallenge(challengeId: string): void {
-    const ch = store.challenges.find((c) => c.id === challengeId)
-    if (ch && !ch.completed) {
-      ch.completed = true
-      ch.completed_at = Date.now()
-      persistAll()
+  function pushLiveDelta(
+    metric: ArenaMetricDelta['metric'],
+    deltaText: string,
+    tone: ArenaMetricDelta['tone']
+  ): void {
+    deltaSeq += 1
+    store.arenaLiveDeltas.unshift({
+      id: `delta_${deltaSeq}`,
+      metric,
+      delta_text: deltaText,
+      tone,
+      ts: Date.now(),
+    })
+    if (store.arenaLiveDeltas.length > 6) {
+      store.arenaLiveDeltas.pop()
     }
+  }
+
+  function recordArenaSnapshot(event: AgentExecutionEvent, label: string): void {
+    const snapshot: ArenaTimelineSnapshot = {
+      seq: event.seq,
+      ts: event.ts,
+      event_type: event.type,
+      agent_id: event.agent_id ?? null,
+      label,
+      total_tokens: store.arenaLiveTokens,
+      elapsed_ms: store.arenaLiveLatencyMs,
+      estimated_cost_usd: store.arenaLiveCostUsd,
+      quality_estimate: store.arenaLiveQuality,
+      node_states: deepClone(store.arenaNodeStates),
+    }
+    store.arenaSnapshots.push(snapshot)
+  }
+
+  function completeChallengeWithStars(
+    challengeId: string,
+    stars: 1 | 2 | 3 = 1,
+    score?: number
+  ): void {
+    const ch = store.challenges.find((c) => c.id === challengeId)
+    if (!ch) return
+    const prevStars = ch.stars ?? 0
+    ch.completed = true
+    ch.completed_at = ch.completed_at ?? Date.now()
+    ch.stars = (Math.max(prevStars, stars) as 1 | 2 | 3)
+    if (score !== undefined) {
+      ch.best_score = Math.max(ch.best_score ?? 0, score)
+    }
+    if (ch.reward && !store.unlockedRewardIds.includes(ch.reward.id)) {
+      store.unlockedRewardIds.push(ch.reward.id)
+    }
+    persistAll()
   }
 
   function advanceAchievement(achievementId: string, delta = 1): void {
@@ -268,6 +421,23 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       .map((id) => store.agents.find((a) => a.id === id))
       .filter((a): a is CustomAgentProfile => Boolean(a))
     return resolved.length > 0 ? resolved : store.agents.slice(0, 3)
+  }
+
+  function handleChaosEvent(chaos: ArenaChaosEvent): void {
+    store.arenaChaosLog.push(deepClone(chaos))
+    playCue('chaos', store.soundEnabled)
+    if (chaos.fault_type === 'hallucinate') {
+      const penalty = chaos.recovered ? -4 : -14
+      store.arenaLiveQuality = Math.max(40, store.arenaLiveQuality + penalty)
+      pushLiveDelta('quality', `${penalty} 分`, 'negative')
+    } else if (chaos.fault_type === 'rate_limit') {
+      store.arenaLiveLatencyMs += 650
+      pushLiveDelta('latency', '+650ms', 'negative')
+    } else if (chaos.fault_type === 'budget_cut') {
+      store.arenaTokenBudget = Math.max(1200, Math.round(store.arenaTokenBudget * 0.55))
+      pushLiveDelta('tokens', '预算 -45%', 'negative')
+    }
+    store.evaluateActiveMission()
   }
 
   function handleArenaEvent(event: AgentExecutionEvent): void {
@@ -300,7 +470,13 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
         store.arenaRunId = event.run_id
         store.arenaOutcome = ''
         store.arenaApproval = null
+        store.arenaScrubSeq = null
+        store.arenaLiveTokens = 0
+        store.arenaLiveCostUsd = 0
+        store.arenaLiveLatencyMs = 0
+        store.arenaLiveQuality = 88
         activeArenaStartedAt = Date.now()
+        recordArenaSnapshot(event, '启动协作运行')
         break
       }
 
@@ -323,6 +499,7 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
           node.error = undefined
           const ag = store.agents.find((a) => a.id === event.agent_id)
           if (ag) ag.last_used_at = Date.now()
+          recordArenaSnapshot(event, `${ag?.name ?? event.agent_id} 开始思考`)
         }
         break
       }
@@ -363,6 +540,7 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
               typeof p.duration_ms === 'number' ? p.duration_ms : 220
             lastTool.output = typeof p.output === 'string' ? p.output : '完成'
           }
+          recordArenaSnapshot(event, `工具 ${String(p.tool_name ?? '')} 完成`)
         }
         break
       }
@@ -389,6 +567,8 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
             content: typeof p.content === 'string' ? p.content : '',
           }
           store.arenaMessages.push(msg)
+          playCue('message', store.soundEnabled)
+          recordArenaSnapshot(event, `消息: ${msg.summary.slice(0, 18)}`)
         }
         break
       }
@@ -398,8 +578,18 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
           const node = ensureNode(event.agent_id)
           node.status = 'completed'
           if (typeof p.output === 'string') node.output = p.output
-          if (typeof p.tokens === 'number') node.tokens += p.tokens
-          if (typeof p.latency_ms === 'number') node.latency_ms += p.latency_ms
+          const tok = typeof p.tokens === 'number' ? p.tokens : 0
+          const lat = typeof p.latency_ms === 'number' ? p.latency_ms : 0
+          const cost = typeof p.cost_usd === 'number' ? p.cost_usd : 0
+          node.tokens += tok
+          node.latency_ms += lat
+          store.arenaLiveTokens += tok
+          store.arenaLiveLatencyMs += lat
+          store.arenaLiveCostUsd = Number((store.arenaLiveCostUsd + cost).toFixed(6))
+          if (tok > 0) pushLiveDelta('tokens', `+${tok} tok`, 'neutral')
+          if (lat > 0) pushLiveDelta('latency', `+${lat}ms`, 'neutral')
+          if (cost > 0) pushLiveDelta('cost', `+$${cost.toFixed(4)}`, 'neutral')
+          recordArenaSnapshot(event, `${event.agent_id} 完成 (+${tok} tok)`)
         }
         break
       }
@@ -409,6 +599,8 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
           const node = ensureNode(event.agent_id)
           node.status = 'failed'
           node.error = typeof p.error === 'string' ? p.error : 'Agent 执行异常'
+          pushLiveDelta('quality', '故障告警', 'negative')
+          recordArenaSnapshot(event, `${event.agent_id} 触发故障`)
         }
         break
       }
@@ -419,6 +611,7 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
           store.arenaApproval = deepClone(apr)
         }
         store.arenaStatus = 'awaiting_approval'
+        recordArenaSnapshot(event, '等待人工审批')
         break
       }
 
@@ -432,6 +625,7 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
 
       case 'execution.completed': {
         store.arenaStatus = 'completed'
+        store.chaosDemoActive = false
         store.arenaApproval = null
         const outcome =
           typeof p.final_outcome === 'string' ? p.final_outcome : '协作任务已完成。'
@@ -439,7 +633,19 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
 
         const team = getActiveTeam()
         const members = getTeamMembers(team)
-        const totalTokens = typeof p.total_tokens === 'number' ? p.total_tokens : 0
+        const totalTokens = typeof p.total_tokens === 'number' ? p.total_tokens : store.arenaLiveTokens
+        const durationMs = typeof p.duration_ms === 'number' ? p.duration_ms : store.arenaLiveLatencyMs
+        const costUsd = typeof p.estimated_cost_usd === 'number' ? p.estimated_cost_usd : store.arenaLiveCostUsd
+        const qualityScore = typeof p.quality_score === 'number' ? p.quality_score : 92
+
+        store.arenaLiveTokens = totalTokens
+        store.arenaLiveLatencyMs = durationMs
+        store.arenaLiveCostUsd = costUsd
+        store.arenaLiveQuality = qualityScore
+        pushLiveDelta('quality', `终评 ${qualityScore} 分`, 'positive')
+        recordArenaSnapshot(event, `运行完成 (${qualityScore} 分)`)
+        playCue('complete', store.soundEnabled)
+
         const record: ArenaRunRecord = {
           run_id: event.run_id,
           goal: store.arenaGoal,
@@ -450,11 +656,10 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
           status: 'completed',
           started_at: activeArenaStartedAt || Date.now(),
           completed_at: Date.now(),
-          duration_ms: typeof p.duration_ms === 'number' ? p.duration_ms : 1200,
+          duration_ms: durationMs,
           total_tokens: totalTokens,
-          estimated_cost_usd:
-            typeof p.estimated_cost_usd === 'number' ? p.estimated_cost_usd : 0,
-          quality_score: typeof p.quality_score === 'number' ? p.quality_score : 92,
+          estimated_cost_usd: costUsd,
+          quality_score: qualityScore,
           agent_calls: typeof p.agent_calls === 'number' ? p.agent_calls : members.length,
           error_count: typeof p.error_count === 'number' ? p.error_count : 0,
           final_outcome: outcome,
@@ -466,24 +671,48 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
         store.recentRuns.unshift(record)
         if (store.recentRuns.length > 20) store.recentRuns.pop()
 
-        // Evaluate real Challenges & Achievements!
+        // Passive challenge & achievement updates even without explicit Mission HUD
         advanceAchievement('ach-experimenter', 1)
-        if (members.length >= 3) {
-          completeChallenge('ch-market-3agents')
+        if (members.length >= 3 && qualityScore >= 85 && costUsd <= 0.015) {
+          const stars: 1 | 2 | 3 =
+            qualityScore >= 93 && costUsd <= 0.009
+              ? 3
+              : qualityScore >= 90 && costUsd <= 0.012
+                ? 2
+                : 1
+          completeChallengeWithStars('ch-market-3agents', stars, qualityScore)
         }
         if (store.arenaMode === 'debate') {
-          completeChallenge('ch-debate-2agents')
           advanceAchievement('ach-debate-master', 1)
+          if (qualityScore >= 88 && durationMs <= 6500) {
+            const stars: 1 | 2 | 3 =
+              qualityScore >= 95 && durationMs <= 3200
+                ? 3
+                : qualityScore >= 92 && durationMs <= 4500
+                  ? 2
+                  : 1
+            completeChallengeWithStars('ch-debate-2agents', stars, qualityScore)
+          }
         }
-        if (store.arenaTokenBudget <= 3500 && totalTokens <= store.arenaTokenBudget) {
-          completeChallenge('ch-token-budget')
+        if (costUsd <= 0.008 && qualityScore >= 80) {
+          const stars: 1 | 2 | 3 =
+            costUsd <= 0.003 && qualityScore >= 89
+              ? 3
+              : costUsd <= 0.005 && qualityScore >= 86
+                ? 2
+                : 1
+          completeChallengeWithStars('ch-token-budget', stars, qualityScore)
         }
-        if (
-          !team.is_official &&
-          members.some((m) => m.role === 'critic' || m.role === 'judge')
-        ) {
-          completeChallenge('ch-self-check-team')
+        const survivedCrash = store.arenaChaosLog.some(
+          (c) => c.fault_type === 'crash_timeout' && c.recovered
+        )
+        if (survivedCrash && qualityScore >= 82) {
+          const stars: 1 | 2 | 3 =
+            qualityScore >= 92 ? 3 : qualityScore >= 88 ? 2 : 1
+          completeChallengeWithStars('ch-self-check-team', stars, qualityScore)
         }
+
+        store.evaluateActiveMission()
         persistAll()
         break
       }
@@ -491,9 +720,11 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       case 'execution.failed': {
         const terminated = Boolean(p.terminated)
         store.arenaStatus = terminated ? 'terminated' : 'failed'
+        store.chaosDemoActive = false
         store.arenaApproval = null
         store.arenaOutcome =
           typeof p.reason === 'string' ? p.reason : '协作运行异常中止。'
+        recordArenaSnapshot(event, terminated ? '已终止' : '运行失败')
 
         const team = getActiveTeam()
         const record: ArenaRunRecord = {
@@ -506,10 +737,10 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
           status: terminated ? 'terminated' : 'failed',
           started_at: activeArenaStartedAt || Date.now(),
           completed_at: Date.now(),
-          duration_ms: typeof p.duration_ms === 'number' ? p.duration_ms : 600,
-          total_tokens: typeof p.total_tokens === 'number' ? p.total_tokens : 0,
+          duration_ms: typeof p.duration_ms === 'number' ? p.duration_ms : store.arenaLiveLatencyMs,
+          total_tokens: typeof p.total_tokens === 'number' ? p.total_tokens : store.arenaLiveTokens,
           estimated_cost_usd:
-            typeof p.estimated_cost_usd === 'number' ? p.estimated_cost_usd : 0,
+            typeof p.estimated_cost_usd === 'number' ? p.estimated_cost_usd : store.arenaLiveCostUsd,
           quality_score: 0,
           agent_calls: typeof p.agent_calls === 'number' ? p.agent_calls : 0,
           error_count: typeof p.error_count === 'number' ? p.error_count : 1,
@@ -521,6 +752,7 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
         }
         store.recentRuns.unshift(record)
         if (store.recentRuns.length > 20) store.recentRuns.pop()
+        store.evaluateActiveMission()
         persistAll()
         break
       }
@@ -528,17 +760,26 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       default:
         break
     }
+
+    if (store.activeMission && store.arenaStatus === 'running') {
+      store.evaluateActiveMission()
+    }
   }
 
   engine.onEvent(handleArenaEvent)
+  engine.onChaos(handleChaosEvent)
 
   const initialMembers = defaultTeam.member_ids
     .map((id) => initialAgents.find((a) => a.id === id))
     .filter((a): a is CustomAgentProfile => Boolean(a))
 
+  const defaultRaceGoal =
+    '制定企业级 AI 客服系统 90 天落地路线图，兼顾响应延迟、幻觉控制与运维成本'
+
   const store: PlaygroundStore = reactive({
-    // Theme, Command Palette & Navigation Chrome
+    // Theme, Audio, Command Palette & Navigation Chrome
     theme: initialTheme,
+    soundEnabled: initialSound,
     commandPaletteOpen: false,
     sidebarCollapsed: false,
 
@@ -551,6 +792,14 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       store.setTheme(store.theme === 'light' ? 'dark' : 'light')
     },
 
+    toggleSound() {
+      store.soundEnabled = !store.soundEnabled
+      saveSoundPreference(store.soundEnabled)
+      if (store.soundEnabled) {
+        playCue('swap', true)
+      }
+    },
+
     setCommandPaletteOpen(v: boolean) {
       store.commandPaletteOpen = v
     },
@@ -561,6 +810,7 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
 
     // Agents & Workshop
     agents: initialAgents,
+    workshopSandbox: createEmptyWorkshopSandbox(),
 
     createAgent(draft) {
       const created: CustomAgentProfile = {
@@ -570,11 +820,18 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
         created_at: Math.floor(Date.now() / 1000),
       }
       store.agents.push(created)
+      sandboxCreatedAgentCount += 1
       if (!store.collections.agent_ids.includes(created.id)) {
         store.collections.agent_ids.push(created.id)
       }
-      completeChallenge('ch-custom-agent')
+      completeChallengeWithStars(
+        'ch-custom-agent',
+        sandboxRanWithChaos ? 3 : store.workshopSandbox.sample_message ? 2 : 1,
+        92
+      )
       advanceAchievement('ach-first-agent', 1)
+      store.evaluateActiveMission()
+      playCue('star', store.soundEnabled)
       persistAll()
       return created
     },
@@ -601,6 +858,35 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       store.toggleCollection('agent_ids', id)
     },
 
+    computeTeamSynergies(memberIds: string[]): TeamSynergyBadge[] {
+      const resolved = memberIds
+        .map((id) => store.agents.find((a) => a.id === id))
+        .filter((a): a is CustomAgentProfile => Boolean(a))
+      return computeTeamSynergiesFromAgents(resolved)
+    },
+
+    async runWorkshopSandboxTest(draft, injectChaos = false) {
+      store.workshopSandbox = {
+        ...createEmptyWorkshopSandbox(),
+        running: true,
+      }
+      playCue('start', store.soundEnabled)
+      const result = await runWorkshopSandbox(deepClone(draft), injectChaos)
+      store.workshopSandbox = result
+      if (injectChaos && result.chaos_survived) {
+        sandboxRanWithChaos = true
+      }
+      playCue(result.chaos_survived ? 'complete' : 'chaos', store.soundEnabled)
+      if (sandboxCreatedAgentCount > 0) {
+        completeChallengeWithStars(
+          'ch-custom-agent',
+          injectChaos && result.chaos_survived ? 3 : 2,
+          95
+        )
+      }
+      store.evaluateActiveMission()
+    },
+
     // Teams & Agent Arena
     teams: initialTeams,
     activeTeamId: defaultTeam.id,
@@ -621,6 +907,18 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
     selectedArenaAgentId: initialMembers[0]?.id ?? null,
     arenaApproval: null as ArenaApprovalRequest | null,
     arenaOutcome: '',
+    arenaChaosLog: [] as ArenaChaosEvent[],
+    arenaDirectives: [] as ArenaDirective[],
+    arenaSnapshots: [] as ArenaTimelineSnapshot[],
+    arenaScrubSeq: null as number | null,
+    arenaForkComparison: null as ArenaForkComparison | null,
+    arenaLiveDeltas: [] as ArenaMetricDelta[],
+    arenaActiveModelOverrides: {} as Record<string, string>,
+    arenaLiveTokens: 0,
+    arenaLiveCostUsd: 0,
+    arenaLiveLatencyMs: 0,
+    arenaLiveQuality: 0,
+    chaosDemoActive: false,
 
     selectTeam(teamId) {
       const found = store.teams.find((t) => t.id === teamId)
@@ -635,6 +933,18 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       store.arenaMessages = []
       store.arenaApproval = null
       store.arenaOutcome = ''
+      store.arenaChaosLog = []
+      store.arenaDirectives = []
+      store.arenaSnapshots = []
+      store.arenaScrubSeq = null
+      store.arenaForkComparison = null
+      store.arenaLiveDeltas = []
+      store.arenaActiveModelOverrides = {}
+      store.arenaLiveTokens = 0
+      store.arenaLiveCostUsd = 0
+      store.arenaLiveLatencyMs = 0
+      store.arenaLiveQuality = 0
+      store.chaosDemoActive = false
       const members = getTeamMembers(found)
       store.arenaNodeStates = buildInitialNodeStates(members, found.mode, found.leader_id)
       store.selectedArenaAgentId = members[0]?.id ?? null
@@ -711,6 +1021,15 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       store.arenaMessages = []
       store.arenaApproval = null
       store.arenaOutcome = ''
+      store.arenaChaosLog = []
+      store.arenaSnapshots = []
+      store.arenaScrubSeq = null
+      store.arenaForkComparison = null
+      store.arenaLiveDeltas = []
+      store.arenaLiveTokens = 0
+      store.arenaLiveCostUsd = 0
+      store.arenaLiveLatencyMs = 0
+      store.arenaLiveQuality = 88
       store.arenaStatus = 'running'
       store.arenaNodeStates = buildInitialNodeStates(
         members,
@@ -718,6 +1037,8 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
         team.leader_id
       )
       store.selectedArenaAgentId = members[0]?.id ?? null
+
+      playCue('start', store.soundEnabled)
 
       engine.startArena({
         goal,
@@ -727,6 +1048,12 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
         speed: store.arenaSpeed,
         requireApproval: store.arenaRequireApproval,
         tokenBudget: store.arenaTokenBudget,
+        modelOverrides: deepClone(store.arenaActiveModelOverrides),
+        initialDirectives: store.arenaDirectives.map((d) => ({
+          text: d.text,
+          stance: d.stance,
+        })),
+        autoChaosDemo: false,
       })
     },
 
@@ -750,6 +1077,7 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       ) {
         return
       }
+      store.chaosDemoActive = false
       engine.terminate()
     },
 
@@ -773,6 +1101,17 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       store.arenaMessages = []
       store.arenaApproval = null
       store.arenaOutcome = ''
+      store.arenaChaosLog = []
+      store.arenaDirectives = []
+      store.arenaSnapshots = []
+      store.arenaScrubSeq = null
+      store.arenaForkComparison = null
+      store.arenaLiveDeltas = []
+      store.arenaLiveTokens = 0
+      store.arenaLiveCostUsd = 0
+      store.arenaLiveLatencyMs = 0
+      store.arenaLiveQuality = 0
+      store.chaosDemoActive = false
       store.arenaNodeStates = buildInitialNodeStates(
         members,
         store.arenaMode,
@@ -780,8 +1119,114 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       )
     },
 
-    // Strategy Lab & What-if Simulation
-    strategyGoal: '制定企业级 AI 客服系统 90 天落地路线图，兼顾响应延迟、幻觉控制与运维成本',
+    injectArenaChaos(agentId: string, faultType: ChaosFaultType) {
+      const targetId =
+        agentId ||
+        store.selectedArenaAgentId ||
+        getActiveTeam().member_ids[0] ||
+        'agent-executor'
+      if (store.arenaStatus === 'idle') {
+        store.startArenaRun()
+      }
+      engine.injectChaos(targetId, faultType)
+    },
+
+    hotSwapArenaModel(agentId: string, modelId: string) {
+      store.arenaActiveModelOverrides = {
+        ...store.arenaActiveModelOverrides,
+        [agentId]: modelId,
+      }
+      playCue('swap', store.soundEnabled)
+      pushLiveDelta('cost', `热切换 ${modelId}`, 'neutral')
+      engine.hotSwapModel(agentId, modelId)
+    },
+
+    injectArenaDirective(text: string, stance?: string) {
+      const trimmed = text.trim()
+      if (!trimmed) return
+      const dir: ArenaDirective = {
+        id: `dir_${Date.now().toString(36)}`,
+        seq: store.arenaEvents.length + 1,
+        ts: Math.round((Date.now() / 1000) * 1000) / 1000,
+        text: trimmed,
+        stance,
+      }
+      store.arenaDirectives.push(dir)
+      pushLiveDelta('quality', stance ? `指令: ${stance}` : '已注入指令', 'positive')
+      engine.injectDirective(trimmed, stance)
+    },
+
+    scrubArenaTimeline(seq: number | null) {
+      store.arenaScrubSeq = seq
+    },
+
+    forkAndReplayFromSeq(seq, options) {
+      const team = getActiveTeam()
+      const members = getTeamMembers(team)
+      const baseline = {
+        runId: store.arenaRunId || 'baseline_run',
+        tokens: Math.max(1, store.arenaLiveTokens || 2200),
+        durationMs: Math.max(1, store.arenaLiveLatencyMs || 2400),
+        costUsd: store.arenaLiveCostUsd || 0.006,
+        quality: store.arenaLiveQuality || 90,
+        faults: store.arenaChaosLog.length,
+        outcome: store.arenaOutcome || '基线协作运行已完成。',
+      }
+
+      const result = runDeterministicForkReplay({
+        forkFromSeq: seq,
+        goal: store.arenaGoal,
+        team: deepClone(team),
+        members: deepClone(members),
+        mode: store.arenaMode,
+        tokenBudget: store.arenaTokenBudget,
+        baseline,
+        options,
+      })
+
+      store.arenaForkComparison = result.comparison
+      store.arenaScrubSeq = null
+      playCue('complete', store.soundEnabled)
+    },
+
+    clearForkComparison() {
+      store.arenaForkComparison = null
+    },
+
+    launchChaosDemo() {
+      labStore.setActiveModule('arena')
+      store.selectTeam('team-product-lab')
+      store.setArenaSpeed(2)
+      store.setArenaRequireApproval(false)
+      store.setArenaTokenBudget(6500)
+      store.chaosDemoActive = true
+
+      const team = getActiveTeam()
+      const members = getTeamMembers(team)
+      store.arenaStatus = 'running'
+      store.arenaNodeStates = buildInitialNodeStates(
+        members,
+        store.arenaMode,
+        team.leader_id
+      )
+      store.selectedArenaAgentId = members[0]?.id ?? null
+      playCue('start', store.soundEnabled)
+
+      engine.startArena({
+        goal: store.arenaGoal,
+        team: deepClone(team),
+        members: deepClone(members),
+        mode: store.arenaMode,
+        speed: store.arenaSpeed,
+        requireApproval: false,
+        tokenBudget: store.arenaTokenBudget,
+        modelOverrides: {},
+        autoChaosDemo: true,
+      })
+    },
+
+    // Strategy Lab, What-if & Head-to-Head Live Race
+    strategyGoal: defaultRaceGoal,
     strategyTeamId: defaultTeam.id,
     selectedStrategies: ['sequential', 'parallel', 'hierarchical', 'debate'] as StrategyType[],
     whatIfTokenBudget: 9000,
@@ -799,8 +1244,20 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       ? deepClone(saved.savedBestStrategies)
       : [],
 
+    strategyRace: {
+      race_id: null,
+      goal: defaultRaceGoal,
+      status: 'idle',
+      laneA: createInitialRaceLane('A', 'parallel', defaultTeam),
+      laneB: createInitialRaceLane('B', 'sequential', defaultTeam),
+      winner: null,
+      winner_headline: '',
+      causal_diff: [],
+    } as StrategyRaceState,
+
     setStrategyGoal(goal) {
       store.strategyGoal = goal
+      store.strategyRace.goal = goal
     },
 
     setStrategyTeamId(teamId) {
@@ -835,9 +1292,9 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       if (!goal || store.selectedStrategies.length < 2 || store.strategyRunning) return
 
       store.strategyRunning = true
+      playCue('start', store.soundEnabled)
       try {
-        // Brief realistic tick so button/transition feedback feels responsive
-        await new Promise((resolve) => setTimeout(resolve, 180))
+        await new Promise((resolve) => setTimeout(resolve, 160))
 
         const team =
           store.teams.find((t) => t.id === store.strategyTeamId) ?? store.teams[0]!
@@ -872,8 +1329,9 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
 
         advanceAchievement('ach-experimenter', 1)
         if (store.selectedStrategies.includes('parallel')) {
-          completeChallenge('ch-parallel-speed')
+          completeChallengeWithStars('ch-parallel-speed', 2, 90)
         }
+        playCue('complete', store.soundEnabled)
         persistAll()
       } finally {
         store.strategyRunning = false
@@ -918,15 +1376,385 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
         store.collections.strategy_ids.push(entry.id)
       }
       advanceAchievement('ach-optimizer', 1)
+      playCue('star', store.soundEnabled)
       persistAll()
     },
 
-    // History, Discovery, Challenges, Achievements & Collections
+    setRaceLaneConfig(lane: RaceLaneId, patch: Partial<RaceLaneConfig>) {
+      const targetLane = lane === 'A' ? store.strategyRace.laneA : store.strategyRace.laneB
+      if (patch.strategy) {
+        targetLane.strategy = patch.strategy
+        const meta = STRATEGY_META_LIST.find((m) => m.id === patch.strategy)
+        targetLane.label = meta ? `${meta.label} · ${meta.cnLabel}` : patch.strategy
+      }
+      if (patch.team_id) {
+        const team = store.teams.find((t) => t.id === patch.team_id)
+        if (team) {
+          targetLane.team_id = team.id
+          targetLane.team_name = team.name
+        }
+      }
+      if (patch.label) {
+        targetLane.label = patch.label
+      }
+    },
+
+    async startStrategyRace() {
+      if (store.strategyRace.status === 'running') return
+      const goal = store.strategyGoal.trim() || defaultRaceGoal
+      const teamA =
+        store.teams.find((t) => t.id === store.strategyRace.laneA.team_id) ??
+        store.teams[0]!
+      const teamB =
+        store.teams.find((t) => t.id === store.strategyRace.laneB.team_id) ??
+        store.teams[0]!
+
+      store.strategyRace.race_id = `race_${Date.now().toString(36)}`
+      store.strategyRace.goal = goal
+      store.strategyRace.status = 'running'
+      store.strategyRace.winner = null
+      store.strategyRace.winner_headline = ''
+      store.strategyRace.causal_diff = []
+      store.strategyRace.started_at = Date.now()
+      store.strategyRace.completed_at = undefined
+
+      playCue('start', store.soundEnabled)
+
+      const { winner, winnerHeadline, causalDiff } = await runConcurrentStrategyRace({
+        goal,
+        tokenBudget: store.whatIfTokenBudget,
+        modelOverride: store.whatIfModelOverride,
+        temperatureOverride: store.whatIfTemperature,
+        laneA: {
+          strategy: store.strategyRace.laneA.strategy,
+          team: deepClone(teamA),
+          members: deepClone(getTeamMembers(teamA)),
+        },
+        laneB: {
+          strategy: store.strategyRace.laneB.strategy,
+          team: deepClone(teamB),
+          members: deepClone(getTeamMembers(teamB)),
+        },
+        onLaneUpdate(lane, patch) {
+          const target = lane === 'A' ? store.strategyRace.laneA : store.strategyRace.laneB
+          Object.assign(target, patch)
+        },
+      })
+
+      store.strategyRace.status = 'completed'
+      store.strategyRace.winner = winner
+      store.strategyRace.winner_headline = winnerHeadline
+      store.strategyRace.causal_diff = causalDiff
+      store.strategyRace.completed_at = Date.now()
+
+      advanceAchievement('ach-experimenter', 1)
+      playCue('complete', store.soundEnabled)
+
+      // Check race mission completion passively too
+      const winLane =
+        winner === 'B' ? store.strategyRace.laneB : store.strategyRace.laneA
+      const beatSeq =
+        winner !== 'tie' &&
+        ((winner === 'A' && store.strategyRace.laneB.strategy === 'sequential') ||
+          (winner === 'B' && store.strategyRace.laneA.strategy === 'sequential') ||
+          winLane.strategy === 'parallel')
+      if (beatSeq && winLane.execution_time_ms <= 2600) {
+        const stars: 1 | 2 | 3 =
+          winLane.execution_time_ms <= 1850 && winLane.quality_score >= 89
+            ? 3
+            : winLane.execution_time_ms <= 2200 && winLane.quality_score >= 86
+              ? 2
+              : 1
+        completeChallengeWithStars('ch-parallel-speed', stars, winLane.quality_score)
+      }
+
+      store.evaluateActiveMission()
+      persistAll()
+    },
+
+    resetStrategyRace() {
+      const teamA =
+        store.teams.find((t) => t.id === store.strategyRace.laneA.team_id) ?? defaultTeam
+      const teamB =
+        store.teams.find((t) => t.id === store.strategyRace.laneB.team_id) ?? defaultTeam
+      store.strategyRace = {
+        race_id: null,
+        goal: store.strategyGoal,
+        status: 'idle',
+        laneA: createInitialRaceLane('A', store.strategyRace.laneA.strategy, teamA),
+        laneB: createInitialRaceLane('B', store.strategyRace.laneB.strategy, teamB),
+        winner: null,
+        winner_headline: '',
+        causal_diff: [],
+      }
+    },
+
+    // Playable Missions, History, Discovery, Challenges, Achievements & Collections
+    activeMission: null as ActiveMissionState | null,
+    unlockedRewardIds: initialUnlockedRewards,
     recentRuns: Array.isArray(saved?.recentRuns) ? deepClone(saved.recentRuns) : [],
     challenges: initialChallenges,
     achievements: initialAchievements,
     collections: initialCollections,
     discoveryItems: deepClone(DISCOVERY_ITEMS),
+
+    startMission(challengeId: string) {
+      const ch = store.challenges.find((c) => c.id === challengeId)
+      if (!ch) return
+
+      const initialConstraintStates: MissionConstraintStatus[] = (ch.constraints ?? []).map(
+        (c) => ({
+          id: c.id,
+          label: c.label,
+          status: 'pending',
+          current_text: '待执行',
+          target_text: formatConstraintTarget(c),
+        })
+      )
+
+      store.activeMission = {
+        mission_id: ch.id,
+        title: ch.title,
+        target_module: ch.target_module,
+        status: 'active',
+        constraints: initialConstraintStates,
+        stars_earned: 0,
+        summary: ch.objective,
+        reward_unlocked: null,
+      }
+
+      // Configure target workspace cleanly for the mission
+      if (ch.preset_action === 'arena:team-product-lab') {
+        store.selectTeam('team-product-lab')
+        store.setArenaTokenBudget(6000)
+        labStore.setActiveModule('arena')
+      } else if (ch.preset_action === 'arena:team-debate-council') {
+        store.selectTeam('team-debate-council')
+        store.setArenaMode('debate')
+        labStore.setActiveModule('arena')
+      } else if (ch.preset_action === 'arena:low-budget') {
+        store.selectTeam('team-product-lab')
+        store.setArenaTokenBudget(3500)
+        // Help users see immediate cost optimization potential via fast models
+        store.arenaActiveModelOverrides = { 'agent-strategist': 'mock-balanced' }
+        labStore.setActiveModule('arena')
+      } else if (ch.preset_action === 'arena:chaos-survival' || ch.preset_action === 'arena:new-team') {
+        store.selectTeam('team-product-lab')
+        store.setArenaTokenBudget(6000)
+        labStore.setActiveModule('arena')
+      } else if (
+        ch.preset_action === 'strategy:race-parallel-vs-sequential' ||
+        ch.preset_action === 'strategy:parallel-vs-sequential'
+      ) {
+        store.setRaceLaneConfig('A', { strategy: 'parallel' })
+        store.setRaceLaneConfig('B', { strategy: 'sequential' })
+        store.resetStrategyRace()
+        labStore.setActiveModule('strategy')
+      } else if (ch.preset_action === 'workshop:create') {
+        labStore.setActiveModule('workshop')
+      } else {
+        labStore.setActiveModule(ch.target_module)
+      }
+
+      playCue('start', store.soundEnabled)
+    },
+
+    abandonMission() {
+      store.activeMission = null
+    },
+
+    evaluateActiveMission() {
+      const active = store.activeMission
+      if (!active) return
+      const ch = store.challenges.find((c) => c.id === active.mission_id)
+      if (!ch || !ch.constraints) return
+
+      const team = getActiveTeam()
+      const members = getTeamMembers(team)
+      const arenaDone = store.arenaStatus === 'completed'
+      const arenaFailed = store.arenaStatus === 'failed' || store.arenaStatus === 'terminated'
+      const raceDone = store.strategyRace.status === 'completed'
+      const winLane =
+        store.strategyRace.winner === 'B'
+          ? store.strategyRace.laneB
+          : store.strategyRace.laneA
+
+      const evaluated: MissionConstraintStatus[] = ch.constraints.map((c) => {
+        const targetText = formatConstraintTarget(c)
+        switch (c.type) {
+          case 'min_agents': {
+            const count = members.length
+            const pass = count >= Number(c.target)
+            return {
+              id: c.id,
+              label: c.label,
+              status: pass ? 'pass' : 'fail',
+              current_text: `${count} 名`,
+              target_text: targetText,
+            }
+          }
+          case 'require_debate': {
+            const pass = store.arenaMode === 'debate' && arenaDone
+            return {
+              id: c.id,
+              label: c.label,
+              status: pass ? 'pass' : arenaFailed ? 'fail' : 'pending',
+              current_text: store.arenaMode,
+              target_text: 'debate',
+            }
+          }
+          case 'max_cost_usd': {
+            const cost = store.arenaLiveCostUsd
+            const hasRun = store.arenaEvents.length > 0
+            const pass = hasRun && cost <= Number(c.target) && arenaDone
+            const fail = hasRun && (cost > Number(c.target) || arenaFailed)
+            return {
+              id: c.id,
+              label: c.label,
+              status: pass ? 'pass' : fail ? 'fail' : 'pending',
+              current_text: hasRun ? `$${cost.toFixed(4)}` : '$0.0000',
+              target_text: targetText,
+            }
+          }
+          case 'max_latency_ms': {
+            const isRaceMission = ch.target_module === 'strategy'
+            const ms = isRaceMission
+              ? winLane.execution_time_ms
+              : store.arenaLiveLatencyMs
+            const finished = isRaceMission ? raceDone : arenaDone
+            const failed = isRaceMission ? false : arenaFailed
+            const pass = finished && ms <= Number(c.target)
+            const fail = (finished && ms > Number(c.target)) || failed
+            return {
+              id: c.id,
+              label: c.label,
+              status: pass ? 'pass' : fail ? 'fail' : 'pending',
+              current_text: ms > 0 ? `${ms}ms` : '--',
+              target_text: targetText,
+            }
+          }
+          case 'min_quality': {
+            const q = store.arenaLiveQuality
+            const pass = arenaDone && q >= Number(c.target)
+            const fail = (arenaDone && q < Number(c.target)) || arenaFailed
+            return {
+              id: c.id,
+              label: c.label,
+              status: pass ? 'pass' : fail ? 'fail' : 'pending',
+              current_text: q > 0 ? `${q} 分` : '--',
+              target_text: targetText,
+            }
+          }
+          case 'survive_injected_crash': {
+            const hadCrash = store.arenaChaosLog.some(
+              (ev) => ev.fault_type === 'crash_timeout' && ev.recovered
+            )
+            const pass = hadCrash && arenaDone
+            const fail = arenaFailed || (arenaDone && !hadCrash)
+            return {
+              id: c.id,
+              label: c.label,
+              status: pass ? 'pass' : fail ? 'fail' : 'pending',
+              current_text: hadCrash ? '已自愈存活' : '待注入崩溃',
+              target_text: '注入崩溃并存活',
+            }
+          }
+          case 'beat_baseline': {
+            const beat =
+              raceDone &&
+              store.strategyRace.winner !== 'tie' &&
+              ((store.strategyRace.winner === 'A' &&
+                store.strategyRace.laneB.strategy === 'sequential') ||
+                (store.strategyRace.winner === 'B' &&
+                  store.strategyRace.laneA.strategy === 'sequential') ||
+                winLane.strategy === 'parallel')
+            return {
+              id: c.id,
+              label: c.label,
+              status: beat ? 'pass' : raceDone ? 'fail' : 'pending',
+              current_text: raceDone
+                ? `胜者: 赛道 ${store.strategyRace.winner ?? '-'}`
+                : '待发车',
+              target_text: '击败 Sequential',
+            }
+          }
+          case 'require_custom_agent': {
+            const hasCustom = store.agents.some((a) => !a.is_official)
+            const tested = Boolean(store.workshopSandbox.sample_message)
+            const pass = hasCustom && tested
+            return {
+              id: c.id,
+              label: c.label,
+              status: pass ? 'pass' : 'pending',
+              current_text: hasCustom
+                ? tested
+                  ? '已创建并试跑'
+                  : '已创建，待沙盒试跑'
+                : '待创建角色',
+              target_text: '创建并试跑',
+            }
+          }
+        }
+      })
+
+      active.constraints = evaluated
+
+      const allPassed = evaluated.length > 0 && evaluated.every((c) => c.status === 'pass')
+      const anyFailed = evaluated.some((c) => c.status === 'fail')
+
+      if (allPassed) {
+        let stars: 1 | 2 | 3 = 1
+        if (ch.id === 'ch-market-3agents') {
+          stars =
+            store.arenaLiveQuality >= 93 && store.arenaLiveCostUsd <= 0.009
+              ? 3
+              : store.arenaLiveQuality >= 90 && store.arenaLiveCostUsd <= 0.012
+                ? 2
+                : 1
+        } else if (ch.id === 'ch-debate-2agents') {
+          stars =
+            store.arenaLiveQuality >= 95 && store.arenaLiveLatencyMs <= 3200
+              ? 3
+              : store.arenaLiveQuality >= 92 && store.arenaLiveLatencyMs <= 4500
+                ? 2
+                : 1
+        } else if (ch.id === 'ch-parallel-speed') {
+          stars =
+            winLane.execution_time_ms <= 1850 && winLane.quality_score >= 89
+              ? 3
+              : winLane.execution_time_ms <= 2200 && winLane.quality_score >= 86
+                ? 2
+                : 1
+        } else if (ch.id === 'ch-token-budget') {
+          stars =
+            store.arenaLiveCostUsd <= 0.003 && store.arenaLiveQuality >= 89
+              ? 3
+              : store.arenaLiveCostUsd <= 0.005 && store.arenaLiveQuality >= 86
+                ? 2
+                : 1
+        } else if (ch.id === 'ch-self-check-team') {
+          stars =
+            store.arenaLiveQuality >= 92 ? 3 : store.arenaLiveQuality >= 88 ? 2 : 1
+        } else if (ch.id === 'ch-custom-agent') {
+          stars = sandboxRanWithChaos ? 3 : 2
+        }
+
+        const wasAlreadyPassed = active.status === 'passed'
+        active.status = 'passed'
+        active.stars_earned = stars
+        active.summary = `任务通关！获得 ${stars}/3 星评级${ch.reward ? `，已解锁奖励「${ch.reward.title}」` : ''}。`
+        active.reward_unlocked = ch.reward ?? null
+        completeChallengeWithStars(ch.id, stars, store.arenaLiveQuality || winLane.quality_score || 92)
+        if (!wasAlreadyPassed) {
+          playCue('star', store.soundEnabled)
+        }
+      } else if (anyFailed) {
+        active.status = 'failed'
+        active.summary = '部分任务约束未达标，可调整模型/策略或注入指令后重新运行。'
+      } else {
+        active.status = 'active'
+      }
+    },
 
     toggleCollection(kind, id) {
       const list = store.collections[kind]
@@ -939,31 +1767,7 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
     },
 
     launchChallenge(challengeId) {
-      const ch = store.challenges.find((c) => c.id === challengeId)
-      if (!ch) return
-
-      if (ch.preset_action === 'arena:team-product-lab') {
-        store.selectTeam('team-product-lab')
-        store.setArenaTokenBudget(6000)
-        labStore.setActiveModule('arena')
-      } else if (ch.preset_action === 'arena:team-debate-council') {
-        store.selectTeam('team-debate-council')
-        store.setArenaMode('debate')
-        labStore.setActiveModule('arena')
-      } else if (ch.preset_action === 'arena:low-budget') {
-        store.selectTeam('team-product-lab')
-        store.setArenaTokenBudget(3500)
-        labStore.setActiveModule('arena')
-      } else if (ch.preset_action === 'arena:new-team') {
-        labStore.setActiveModule('arena')
-      } else if (ch.preset_action === 'strategy:parallel-vs-sequential') {
-        store.selectedStrategies = ['sequential', 'parallel', 'hierarchical', 'debate']
-        labStore.setActiveModule('strategy')
-      } else if (ch.preset_action === 'workshop:create') {
-        labStore.setActiveModule('workshop')
-      } else {
-        labStore.setActiveModule(ch.target_module)
-      }
+      store.startMission(challengeId)
     },
 
     launchDiscoveryItem(itemId) {
@@ -1028,7 +1832,6 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
     },
   })
 
-  // Automatically unlock Architect + increment Experimenter when a DAG workflow completes
   watch(
     () => labStore.runStatus,
     (next, prev) => {

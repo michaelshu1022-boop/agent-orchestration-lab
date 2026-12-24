@@ -4,6 +4,7 @@ import { gsap } from 'gsap'
 import {
   ArrowRight,
   Play,
+  Zap,
   Bot,
   GitCompareArrows,
   GitBranch,
@@ -16,6 +17,7 @@ import {
   Circle,
   Clock,
   Users,
+  Star,
 } from 'lucide-vue-next'
 import {
   useLabStore,
@@ -218,6 +220,16 @@ onUnmounted(() => {
         <div class="welcome-actions">
           <LabButton
             variant="primary"
+            size="md"
+            data-testid="launch-chaos-demo-btn"
+            @click="pStore.launchChaosDemo()"
+          >
+            <Zap :size="14" />
+            <span>30s Live Chaos Demo</span>
+          </LabButton>
+
+          <LabButton
+            variant="secondary"
             size="md"
             data-testid="dash-open-arena-btn"
             @click="labStore.setActiveModule('arena')"
@@ -497,21 +509,55 @@ onUnmounted(() => {
                   <span class="challenge-cat">
                     {{ challenge.category === 'daily' ? '每日挑战' : '阶段挑战' }}
                   </span>
-                  <span class="challenge-state">
-                    <CheckCircle2 v-if="challenge.completed" :size="13" />
-                    <Circle v-else :size="13" />
-                    <span>{{ challenge.completed ? '已完成' : '待完成' }}</span>
-                  </span>
+                  <div class="challenge-right-meta">
+                    <span
+                      class="challenge-stars"
+                      :aria-label="`已获 ${challenge.stars ?? 0} 星`"
+                    >
+                      <Star
+                        v-for="n in 3"
+                        :key="n"
+                        :size="12"
+                        class="challenge-star-icon"
+                        :class="{ 'is-filled': n <= (challenge.stars ?? 0) }"
+                        :fill="n <= (challenge.stars ?? 0) ? 'currentColor' : 'none'"
+                      />
+                    </span>
+                    <span class="challenge-state">
+                      <CheckCircle2 v-if="challenge.completed" :size="13" />
+                      <Circle v-else :size="13" />
+                      <span>{{ challenge.completed ? '已通关' : '待挑战' }}</span>
+                    </span>
+                  </div>
                 </div>
                 <strong class="challenge-title">{{ challenge.title }}</strong>
                 <p class="challenge-obj">{{ challenge.objective }}</p>
+
+                <div
+                  v-if="challenge.constraints && challenge.constraints.length > 0"
+                  class="challenge-constraints"
+                >
+                  <span
+                    v-for="con in challenge.constraints"
+                    :key="con.id"
+                    class="challenge-constraint-pill"
+                  >
+                    {{ con.label }}
+                  </span>
+                </div>
+
                 <div class="challenge-foot">
+                  <span v-if="challenge.reward" class="challenge-reward-tag">
+                    <Award :size="11" />
+                    <span>解锁: {{ challenge.reward.title }}</span>
+                  </span>
                   <LabButton
                     :variant="challenge.completed ? 'ghost' : 'secondary'"
                     size="sm"
-                    @click="pStore.launchChallenge(challenge.id)"
+                    :data-testid="`start-mission-${challenge.id}`"
+                    @click="pStore.startMission(challenge.id)"
                   >
-                    <span>{{ challenge.completed ? '再次演练' : '立即挑战' }}</span>
+                    <span>{{ challenge.completed ? '再次挑战' : '开始任务' }}</span>
                     <ArrowRight :size="12" />
                   </LabButton>
                 </div>
@@ -550,8 +596,10 @@ onUnmounted(() => {
               >
                 <span class="prog-icon is-violet"><Award :size="14" /></span>
                 <div class="prog-copy">
-                  <span class="prog-name">实验室成就</span>
-                  <span class="prog-sub">First Agent、Team Builder 等里程碑</span>
+                  <span class="prog-name">实验室成就与解锁奖励</span>
+                  <span class="prog-sub">
+                    已解锁 {{ pStore.unlockedRewardIds.length }} 项任务奖励 · 成就里程碑
+                  </span>
                 </div>
                 <span class="prog-value mono-num">
                   {{ achievementsUnlocked }}/{{ pStore.achievements.length }}
@@ -1103,7 +1151,28 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   font-size: 11px;
+}
+
+.challenge-right-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.challenge-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.challenge-star-icon {
+  color: var(--border-active);
+}
+
+.challenge-star-icon.is-filled {
+  color: var(--agent-judge);
 }
 
 .challenge-cat {
@@ -1137,8 +1206,42 @@ onUnmounted(() => {
   line-height: 1.5;
 }
 
+.challenge-constraints {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.challenge-constraint-pill {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: var(--radius-control);
+  background-color: var(--bg-well);
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-secondary);
+}
+
 .challenge-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
   padding-top: 4px;
+}
+
+.challenge-reward-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--agent-judge);
+  background-color: var(--agent-judge-soft);
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
 }
 
 /* Progression Panel */

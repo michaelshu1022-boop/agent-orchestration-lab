@@ -82,6 +82,7 @@ export interface CustomAgentProfile {
   model_id: string
   temperature: number
   reasoning_effort: 'low' | 'medium' | 'high'
+  skepticism?: number
   skills: AgentSkillId[]
   custom_tools: string[]
   memory_enabled: boolean
@@ -181,6 +182,80 @@ export interface ArenaRunRecord {
   message_count: number
 }
 
+/* ============================================================================
+ * Chaos Sandbox, Live Steering, Scrubber & Fork-Replay
+ * ========================================================================== */
+
+export type ChaosFaultType =
+  | 'crash_timeout'
+  | 'hallucinate'
+  | 'rate_limit'
+  | 'budget_cut'
+
+export interface ArenaChaosEvent {
+  id: string
+  seq: number
+  ts: number
+  agent_id: string
+  fault_type: ChaosFaultType
+  detail: string
+  recovered: boolean
+  recovery_note: string
+}
+
+export interface ArenaDirective {
+  id: string
+  seq: number
+  ts: number
+  text: string
+  stance?: string
+}
+
+export interface ArenaTimelineSnapshot {
+  seq: number
+  ts: number
+  event_type: AgentExecutionEventType
+  agent_id?: string | null
+  label: string
+  total_tokens: number
+  elapsed_ms: number
+  estimated_cost_usd: number
+  quality_estimate: number
+  node_states: Record<string, AgentLiveNodeState>
+}
+
+export interface ArenaForkComparison {
+  fork_from_seq: number
+  fork_label: string
+  baseline_run_id: string
+  fork_run_id: string
+  baseline_tokens: number
+  fork_tokens: number
+  baseline_duration_ms: number
+  fork_duration_ms: number
+  baseline_cost_usd: number
+  fork_cost_usd: number
+  baseline_quality: number
+  fork_quality: number
+  baseline_faults: number
+  fork_faults: number
+  baseline_outcome: string
+  fork_outcome: string
+  delta_summary: string
+}
+
+export interface ArenaMetricDelta {
+  id: string
+  metric: 'tokens' | 'latency' | 'cost' | 'quality'
+  delta_text: string
+  tone: 'positive' | 'negative' | 'neutral'
+  ts: number
+}
+
+/* ============================================================================
+ * Strategy Lab & Head-to-Head Live Strategy Race
+ * ========================================================================== */
+
 export interface StrategyMetrics {
   strategy: StrategyType
   label: string
@@ -221,6 +296,92 @@ export interface SavedBestStrategy {
   saved_at: number
 }
 
+export type RaceLaneId = 'A' | 'B'
+
+export interface RaceLaneConfig {
+  lane: RaceLaneId
+  label: string
+  strategy: StrategyType
+  team_id: string
+}
+
+export interface RaceLaneLiveState {
+  lane: RaceLaneId
+  label: string
+  strategy: StrategyType
+  team_id: string
+  team_name: string
+  status: 'idle' | 'running' | 'completed' | 'failed'
+  progress_pct: number
+  current_step_label: string
+  active_agent_name: string
+  execution_time_ms: number
+  token_consumption: number
+  estimated_cost_usd: number
+  quality_score: number
+  agent_calls: number
+  error_count: number
+  events: AgentExecutionEvent[]
+  summary: string
+}
+
+export interface RaceCausalFactor {
+  factor: string
+  winner_value: string
+  loser_value: string
+  impact: string
+}
+
+export interface StrategyRaceState {
+  race_id: string | null
+  goal: string
+  status: 'idle' | 'running' | 'completed'
+  laneA: RaceLaneLiveState
+  laneB: RaceLaneLiveState
+  winner: RaceLaneId | 'tie' | null
+  winner_headline: string
+  causal_diff: RaceCausalFactor[]
+  started_at?: number
+  completed_at?: number
+}
+
+/* ============================================================================
+ * Playable Mission & Challenge Loop
+ * ========================================================================== */
+
+export type MissionConstraintType =
+  | 'max_cost_usd'
+  | 'max_latency_ms'
+  | 'min_quality'
+  | 'survive_injected_crash'
+  | 'beat_baseline'
+  | 'min_agents'
+  | 'require_debate'
+  | 'require_custom_agent'
+
+export interface MissionConstraint {
+  id: string
+  type: MissionConstraintType
+  label: string
+  target: number | boolean
+  unit?: string
+}
+
+export interface MissionConstraintStatus {
+  id: string
+  label: string
+  status: 'pending' | 'pass' | 'fail'
+  current_text: string
+  target_text: string
+}
+
+export interface MissionUnlockReward {
+  id: string
+  title: string
+  kind: 'chaos_preset' | 'pro_archetype' | 'strategy_recipe'
+  description: string
+}
+
 export interface ChallengeItem {
   id: string
   title: string
@@ -233,7 +394,51 @@ export interface ChallengeItem {
   preset_action: string
   completed: boolean
   completed_at?: number
+  constraints?: MissionConstraint[]
+  star_thresholds?: { two_star: string; three_star: string }
+  reward?: MissionUnlockReward
+  stars?: 0 | 1 | 2 | 3
+  best_score?: number
 }
+
+export interface ActiveMissionState {
+  mission_id: string
+  title: string
+  target_module: AppModuleId
+  status: 'active' | 'passed' | 'failed'
+  constraints: MissionConstraintStatus[]
+  stars_earned: 0 | 1 | 2 | 3
+  summary: string
+  reward_unlocked?: MissionUnlockReward | null
+}
+
+/* ============================================================================
+ * Workshop-to-Arena Coupling (Synergy & Live Sandbox)
+ * ========================================================================== */
+
+export interface TeamSynergyBadge {
+  id: string
+  kind: 'synergy' | 'conflict' | 'resilience'
+  title: string
+  detail: string
+  impact_tag: string
+}
+
+export interface WorkshopSandboxResult {
+  running: boolean
+  events: AgentExecutionEvent[]
+  sample_message: string
+  tool_used: string
+  tokens: number
+  latency_ms: number
+  estimated_cost_usd: number
+  chaos_survived: boolean
+  resilience_note: string
+}
+
+/* ============================================================================
+ * Achievements, Collections & Discovery
+ * ========================================================================== */
 
 export interface AchievementItem {
   id: string
@@ -266,13 +471,19 @@ export interface DiscoveryFeaturedItem {
   payload: Record<string, unknown>
 }
 
+/* ============================================================================
+ * PlaygroundStore Contract
+ * ========================================================================== */
+
 export interface PlaygroundStore {
-  // Theme, Command Palette & Navigation Chrome
+  // Theme, Audio, Command Palette & Navigation Chrome
   theme: ThemeMode
+  soundEnabled: boolean
   commandPaletteOpen: boolean
   sidebarCollapsed: boolean
   setTheme(t: ThemeMode): void
   toggleTheme(): void
+  toggleSound(): void
   setCommandPaletteOpen(v: boolean): void
   setSidebarCollapsed(v: boolean): void
 
@@ -284,8 +495,14 @@ export interface PlaygroundStore {
   updateAgentProfile(id: string, patch: Partial<CustomAgentProfile>): void
   deleteAgentProfile(id: string): void
   toggleFavoriteAgent(id: string): void
+  computeTeamSynergies(memberIds: string[]): TeamSynergyBadge[]
+  workshopSandbox: WorkshopSandboxResult
+  runWorkshopSandboxTest(
+    draft: Omit<CustomAgentProfile, 'id' | 'created_at' | 'is_official'>,
+    injectChaos?: boolean
+  ): Promise<void>
 
-  // Teams & Agent Arena (Live Simulation)
+  // Teams & Agent Arena (Live Simulation + Chaos + Steering + Scrubber + Fork)
   teams: AgentTeam[]
   activeTeamId: string
   arenaGoal: string
@@ -301,6 +518,18 @@ export interface PlaygroundStore {
   selectedArenaAgentId: string | null
   arenaApproval: ArenaApprovalRequest | null
   arenaOutcome: string
+  arenaChaosLog: ArenaChaosEvent[]
+  arenaDirectives: ArenaDirective[]
+  arenaSnapshots: ArenaTimelineSnapshot[]
+  arenaScrubSeq: number | null
+  arenaForkComparison: ArenaForkComparison | null
+  arenaLiveDeltas: ArenaMetricDelta[]
+  arenaActiveModelOverrides: Record<string, string>
+  arenaLiveTokens: number
+  arenaLiveCostUsd: number
+  arenaLiveLatencyMs: number
+  arenaLiveQuality: number
+  chaosDemoActive: boolean
   selectTeam(teamId: string): void
   createTeam(
     draft: Omit<AgentTeam, 'id' | 'created_at' | 'is_official'>
@@ -319,8 +548,22 @@ export interface PlaygroundStore {
   approveArenaStep(comment?: string): void
   rejectArenaStep(comment?: string): void
   resetArenaRun(): void
+  injectArenaChaos(agentId: string, faultType: ChaosFaultType): void
+  hotSwapArenaModel(agentId: string, modelId: string): void
+  injectArenaDirective(text: string, stance?: string): void
+  scrubArenaTimeline(seq: number | null): void
+  forkAndReplayFromSeq(
+    seq: number,
+    options?: {
+      modelOverride?: string
+      directive?: string
+      faultType?: ChaosFaultType | null
+    }
+  ): void
+  clearForkComparison(): void
+  launchChaosDemo(): void
 
-  // Strategy Lab & What-if Simulation
+  // Strategy Lab, What-if Simulation & Head-to-Head Live Race
   strategyGoal: string
   strategyTeamId: string
   selectedStrategies: StrategyType[]
@@ -331,6 +574,7 @@ export interface PlaygroundStore {
   currentComparison: StrategyExperimentRecord | null
   strategyHistory: StrategyExperimentRecord[]
   savedBestStrategies: SavedBestStrategy[]
+  strategyRace: StrategyRaceState
   setStrategyGoal(goal: string): void
   setStrategyTeamId(teamId: string): void
   toggleStrategySelection(s: StrategyType): void
@@ -342,8 +586,16 @@ export interface PlaygroundStore {
   runStrategyComparison(): Promise<void>
   cloneExperimentForWhatIf(expId: string): void
   saveBestStrategy(expId: string, strategy: StrategyType): void
+  setRaceLaneConfig(lane: RaceLaneId, patch: Partial<RaceLaneConfig>): void
+  startStrategyRace(): Promise<void>
+  resetStrategyRace(): void
 
-  // History, Discovery, Challenges, Achievements & Collections
+  // Playable Missions, History, Discovery, Challenges, Achievements & Collections
+  activeMission: ActiveMissionState | null
+  unlockedRewardIds: string[]
+  startMission(challengeId: string): void
+  abandonMission(): void
+  evaluateActiveMission(): void
   recentRuns: ArenaRunRecord[]
   challenges: ChallengeItem[]
   achievements: AchievementItem[]

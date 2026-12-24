@@ -1,19 +1,23 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { gsap } from 'gsap'
-import { Activity, Radio } from 'lucide-vue-next'
+import { Activity, Radio, GitFork, RotateCcw, History } from 'lucide-vue-next'
 import {
   usePlaygroundStore,
   type AgentExecutionEvent,
+  type AgentLiveNodeState,
   type AgentLiveStatus,
   type AgentRoleArchetype,
+  type ArenaTimelineSnapshot,
   type CustomAgentProfile,
 } from '@/contracts'
+import LabButton from '@/components/ui/LabButton.vue'
 
 const pStore = usePlaygroundStore()
 
 const rootRef = ref<HTMLElement | null>(null)
 const svgRef = ref<SVGSVGElement | null>(null)
+const forkTweak = ref<'none' | 'strong_model' | 'cost_directive'>('none')
 
 const NODE_W = 166
 const NODE_H = 74
@@ -101,6 +105,70 @@ const agentById = computed(() => {
   return map
 })
 
+// ---------------------------------------------------------------------------
+// Timeline Scrubbing & Snapshot Lookup
+// ---------------------------------------------------------------------------
+
+const minSnapshotSeq = computed(() => pStore.arenaSnapshots[0]?.seq ?? 1)
+
+const maxSnapshotSeq = computed(
+  () =>
+    pStore.arenaSnapshots[pStore.arenaSnapshots.length - 1]?.seq ??
+    Math.max(1, pStore.arenaEvents.length)
+)
+
+const activeSnapshot = computed<ArenaTimelineSnapshot | null>(() => {
+  if (pStore.arenaScrubSeq === null || pStore.arenaSnapshots.length === 0) {
+    return null
+  }
+  const target = pStore.arenaScrubSeq
+  let best = pStore.arenaSnapshots[0]!
+  for (const snap of pStore.arenaSnapshots) {
+    if (snap.seq <= target) {
+      best = snap
+    } else {
+      break
+    }
+  }
+  return best
+})
+
+const sliderSeq = computed(() =>
+  pStore.arenaScrubSeq !== null ? pStore.arenaScrubSeq : maxSnapshotSeq.value
+)
+
+const displayedNodeStates = computed<Record<string, AgentLiveNodeState>>(() => {
+  if (activeSnapshot.value) {
+    return activeSnapshot.value.node_states
+  }
+  return pStore.arenaNodeStates
+})
+
+function onScrubInput(event: Event) {
+  const raw = Number.parseInt((event.target as HTMLInputElement).value, 10)
+  if (!Number.isFinite(raw)) return
+  if (raw >= maxSnapshotSeq.value && pStore.arenaStatus === 'running') {
+    pStore.scrubArenaTimeline(null)
+  } else {
+    pStore.scrubArenaTimeline(raw)
+  }
+}
+
+function handleForkReplay() {
+  if (pStore.arenaSnapshots.length === 0) return
+  const targetSeq = sliderSeq.value
+  const options =
+    forkTweak.value === 'strong_model'
+      ? { modelOverride: 'mock-strong' }
+      : forkTweak.value === 'cost_directive'
+        ? {
+            modelOverride: 'mock-fast',
+            directive: '严格控制 Token 预算，精简推理输出并保持核心结论完整',
+          }
+        : undefined
+  pStore.forkAndReplayFromSeq(targetSeq, options)
+}
+
 interface PositionedNode {
   agent: CustomAgentProfile
   x: number
@@ -148,11 +216,14 @@ const positionedNodes = computed<PositionedNode[]>(() => {
   }
 
   if (mode === 'competitive') {
-    const judge = members.find((m) => m.id === leaderId || m.role === 'judge') ?? members[n - 1]!
+    const judge =
+      members.find((m) => m.id === leaderId || m.role === 'judge') ??
+      members[n - 1]!
     const contenders = members.filter((m) => m.id !== judge.id)
     const nodes: PositionedNode[] = []
     const colGap = 24
-    const totalH = contenders.length * NODE_H + Math.max(0, contenders.length - 1) * 14
+    const totalH =
+      contenders.length * NODE_H + Math.max(0, contenders.length - 1) * 14
     const startY = Math.max(14, Math.round((256 - totalH) / 2))
     contenders.forEach((agent, idx) => {
       const col = idx % 2
@@ -183,7 +254,6 @@ const positionedNodes = computed<PositionedNode[]>(() => {
   }
 
   if (mode === 'debate') {
-    // Place up to 4-6 nodes in a balanced courtroom / debate diamond
     const coords: Array<[number, number]> = [
       [28, 92],
       [246, 22],
@@ -203,7 +273,6 @@ const positionedNodes = computed<PositionedNode[]>(() => {
     })
   }
 
-  // Default: collaborative (balanced 2-row studio flow)
   if (n <= 3) {
     const gap = 36
     const totalW = n * NODE_W + (n - 1) * gap
@@ -258,7 +327,6 @@ interface SimEdge {
   to: string
   d: string
   active: boolean
-  label?: string
 }
 
 function makeEdgeCurve(a: PositionedNode, b: PositionedNode): string {
@@ -359,7 +427,6 @@ const renderedEdges = computed<SimEdge[]>(() => {
       }
     }
   } else {
-    // Collaborative sequential + review feedback loop
     for (let i = 0; i < nodes.length - 1; i++) {
       pushPair(nodes[i]!.agent.id, nodes[i + 1]!.agent.id)
     }
@@ -368,9 +435,11 @@ const renderedEdges = computed<SimEdge[]>(() => {
     }
   }
 
-  // Always include edges from real emitted messages so GSAP packets always match an exact path
   for (const msg of pStore.arenaMessages) {
-    if (nodePosMap.value.has(msg.from_agent_id) && nodePosMap.value.has(msg.to_agent_id)) {
+    if (
+      nodePosMap.value.has(msg.from_agent_id) &&
+      nodePosMap.value.has(msg.to_agent_id)
+    ) {
       pushPair(msg.from_agent_id, msg.to_agent_id)
     }
   }
@@ -393,7 +462,7 @@ const renderedEdges = computed<SimEdge[]>(() => {
 })
 
 function getNodeStatus(agentId: string): AgentLiveStatus {
-  return pStore.arenaNodeStates[agentId]?.status ?? 'idle'
+  return displayedNodeStates.value[agentId]?.status ?? 'idle'
 }
 
 function getNodeStatusMeta(agentId: string) {
@@ -401,11 +470,11 @@ function getNodeStatusMeta(agentId: string) {
 }
 
 function getNodeTokens(agentId: string): number {
-  return pStore.arenaNodeStates[agentId]?.tokens ?? 0
+  return displayedNodeStates.value[agentId]?.tokens ?? 0
 }
 
 function getNodeTask(agentId: string): string {
-  const task = pStore.arenaNodeStates[agentId]?.current_task
+  const task = displayedNodeStates.value[agentId]?.current_task
   if (!task) return '等待任务分派'
   return task.length > 16 ? `${task.slice(0, 15)}…` : task
 }
@@ -415,7 +484,7 @@ function truncateName(name: string, maxLen = 11): string {
 }
 
 // ---------------------------------------------------------------------------
-// Event-Driven GSAP Animations (Strictly Driven by Store Events & States)
+// Event-Driven GSAP Animations: Signal Pulses, Tool Pulse, Chaos Shockwave
 // ---------------------------------------------------------------------------
 
 interface LivePacket {
@@ -431,12 +500,10 @@ const prefersReducedMotion = ref(false)
 const packetTweens = new Map<string, gsap.core.Tween>()
 let ambientTweens: gsap.core.Tween[] = []
 let lastMessageSeq = 0
+let lastEventSeq = 0
+let lastChaosCount = 0
 
-function launchPacketForMessage(
-  id: string,
-  fromId: string,
-  toId: string
-) {
+function launchPacketForMessage(id: string, fromId: string, toId: string) {
   const fromAgent = agentById.value.get(fromId)
   const color = fromAgent
     ? ROLE_COLOR_VAR[fromAgent.role]
@@ -451,19 +518,27 @@ function launchPacketForMessage(
     const pathEl = svg.querySelector<SVGPathElement>(
       `path[data-arena-edge="${CSS.escape(edgeKey)}"]`
     )
-    const circleEl = svg.querySelector<SVGCircleElement>(
+    const coreEl = svg.querySelector<SVGCircleElement>(
       `circle[data-arena-packet="${CSS.escape(id)}"]`
     )
-    if (!pathEl || !circleEl) return
+    const haloEl = svg.querySelector<SVGCircleElement>(
+      `circle[data-arena-halo="${CSS.escape(id)}"]`
+    )
+    if (!pathEl || !coreEl) return
 
     const totalLen = pathEl.getTotalLength()
     if (totalLen <= 0) return
 
     if (prefersReducedMotion.value) {
       const mid = pathEl.getPointAtLength(totalLen * 0.5)
-      circleEl.setAttribute('cx', mid.x.toFixed(1))
-      circleEl.setAttribute('cy', mid.y.toFixed(1))
-      circleEl.setAttribute('opacity', '1')
+      coreEl.setAttribute('cx', mid.x.toFixed(1))
+      coreEl.setAttribute('cy', mid.y.toFixed(1))
+      coreEl.setAttribute('opacity', '1')
+      if (haloEl) {
+        haloEl.setAttribute('cx', mid.x.toFixed(1))
+        haloEl.setAttribute('cy', mid.y.toFixed(1))
+        haloEl.setAttribute('opacity', '0.28')
+      }
       return
     }
 
@@ -472,19 +547,27 @@ function launchPacketForMessage(
       const state = { p: 0 }
       const tween = gsap.to(state, {
         p: 1,
-        duration: 0.95,
+        duration: 0.9,
         ease: 'power2.inOut',
         onStart: () => {
-          circleEl.setAttribute('opacity', '1')
+          coreEl.setAttribute('opacity', '1')
+          haloEl?.setAttribute('opacity', '0.32')
         },
         onUpdate: () => {
           const len = pathEl.getTotalLength()
           const pt = pathEl.getPointAtLength(state.p * len)
-          circleEl.setAttribute('cx', pt.x.toFixed(1))
-          circleEl.setAttribute('cy', pt.y.toFixed(1))
+          const px = pt.x.toFixed(1)
+          const py = pt.y.toFixed(1)
+          coreEl.setAttribute('cx', px)
+          coreEl.setAttribute('cy', py)
+          if (haloEl) {
+            haloEl.setAttribute('cx', px)
+            haloEl.setAttribute('cy', py)
+          }
         },
         onComplete: () => {
-          circleEl.setAttribute('opacity', '0')
+          coreEl.setAttribute('opacity', '0')
+          haloEl?.setAttribute('opacity', '0')
           packetTweens.delete(id)
           livePackets.value = livePackets.value.filter((p) => p.id !== id)
         },
@@ -501,6 +584,30 @@ function launchPacketForMessage(
   })
 }
 
+function triggerNodeRingPulse(agentId: string, kind: 'tool' | 'chaos') {
+  const svg = svgRef.value
+  if (!svg || !gsapCtx || prefersReducedMotion.value) return
+  const selector =
+    kind === 'chaos'
+      ? `rect[data-chaos-ring="${CSS.escape(agentId)}"]`
+      : `rect[data-tool-ring="${CSS.escape(agentId)}"]`
+  const ringEl = svg.querySelector<SVGRectElement>(selector)
+  if (!ringEl) return
+
+  gsapCtx.add(() => {
+    gsap.fromTo(
+      ringEl,
+      { opacity: 0.95, strokeWidth: kind === 'chaos' ? 3.2 : 2.2 },
+      {
+        opacity: 0,
+        strokeWidth: 1,
+        duration: kind === 'chaos' ? 0.95 : 0.65,
+        ease: 'power2.out',
+      }
+    )
+  })
+}
+
 function syncNodeStateAnimations() {
   const svg = svgRef.value
   if (!svg || !gsapCtx) return
@@ -508,7 +615,7 @@ function syncNodeStateAnimations() {
   for (const t of ambientTweens) t.kill()
   ambientTweens = []
 
-  if (prefersReducedMotion.value) return
+  if (prefersReducedMotion.value || pStore.arenaScrubSeq !== null) return
 
   const isPaused =
     pStore.arenaStatus === 'paused' ||
@@ -567,7 +674,48 @@ watch(
 )
 
 watch(
-  () => [pStore.arenaNodeStates, pStore.arenaStatus, pStore.arenaSpeed],
+  () => pStore.arenaEvents.length,
+  (len) => {
+    if (len === 0) {
+      lastEventSeq = 0
+      return
+    }
+    const fresh = pStore.arenaEvents.filter((e) => e.seq > lastEventSeq)
+    for (const ev of fresh) {
+      lastEventSeq = Math.max(lastEventSeq, ev.seq)
+      if (ev.agent_id && ev.type === 'agent.tool.started') {
+        nextTick(() => triggerNodeRingPulse(ev.agent_id!, 'tool'))
+      } else if (ev.agent_id && ev.type === 'agent.failed') {
+        nextTick(() => triggerNodeRingPulse(ev.agent_id!, 'chaos'))
+      }
+    }
+  }
+)
+
+watch(
+  () => pStore.arenaChaosLog.length,
+  (len) => {
+    if (len === 0) {
+      lastChaosCount = 0
+      return
+    }
+    if (len > lastChaosCount) {
+      const latest = pStore.arenaChaosLog[len - 1]
+      lastChaosCount = len
+      if (latest?.agent_id) {
+        nextTick(() => triggerNodeRingPulse(latest.agent_id, 'chaos'))
+      }
+    }
+  }
+)
+
+watch(
+  () => [
+    displayedNodeStates.value,
+    pStore.arenaStatus,
+    pStore.arenaSpeed,
+    pStore.arenaScrubSeq,
+  ],
   () => {
     const isPaused =
       pStore.arenaStatus === 'paused' ||
@@ -642,6 +790,15 @@ function agentHandle(agentId?: string | null): string {
   const found = agentById.value.get(agentId)
   return found ? found.handle : agentId
 }
+
+function handleEventRowClick(ev: AgentExecutionEvent) {
+  if (ev.agent_id) {
+    pStore.selectArenaAgent(ev.agent_id)
+  }
+  if (pStore.arenaSnapshots.length > 0) {
+    pStore.scrubArenaTimeline(ev.seq)
+  }
+}
 </script>
 
 <template>
@@ -653,7 +810,20 @@ function agentHandle(agentId?: string | null): string {
           <Radio :size="13" class="sim-icon" />
           <span class="sim-stage__title">实时多 Agent 协作图谱</span>
           <span class="sim-mode-tag mono">{{ pStore.arenaMode }}</span>
+
+          <div v-if="activeSnapshot" class="scrub-preview-pill">
+            <History :size="11" />
+            <span class="mono-num">历史回放预览 · Event #{{ activeSnapshot.seq }}</span>
+            <button
+              type="button"
+              class="scrub-live-btn"
+              @click="pStore.scrubArenaTimeline(null)"
+            >
+              回到实时
+            </button>
+          </div>
         </div>
+
         <div class="sim-legend">
           <span class="legend-item">
             <span class="legend-dot legend-dot--thinking" />
@@ -737,20 +907,28 @@ function agentHandle(agentId?: string | null): string {
             />
           </g>
 
-          <!-- Event-Driven GSAP Message Packets -->
+          <!-- Event-Driven GSAP Message Signal Pulses & Halos -->
           <g class="sim-packets" pointer-events="none">
-            <circle
-              v-for="pkt in livePackets"
-              :key="pkt.id"
-              :data-arena-packet="pkt.id"
-              cx="-20"
-              cy="-20"
-              r="5"
-              :fill="pkt.color"
-              stroke="var(--bg-surface)"
-              stroke-width="1.8"
-              opacity="0"
-            />
+            <g v-for="pkt in livePackets" :key="pkt.id">
+              <circle
+                :data-arena-halo="pkt.id"
+                cx="-20"
+                cy="-20"
+                r="9.5"
+                :fill="pkt.color"
+                opacity="0"
+              />
+              <circle
+                :data-arena-packet="pkt.id"
+                cx="-20"
+                cy="-20"
+                r="4.8"
+                :fill="pkt.color"
+                stroke="var(--bg-surface)"
+                stroke-width="1.8"
+                opacity="0"
+              />
+            </g>
           </g>
 
           <!-- Agent Nodes -->
@@ -769,6 +947,36 @@ function agentHandle(agentId?: string | null): string {
               @keydown.space.prevent="pStore.selectArenaAgent(node.agent.id)"
             >
               <g class="node-visual">
+                <!-- Event-driven Chaos Shockwave Ring -->
+                <rect
+                  :data-chaos-ring="node.agent.id"
+                  x="-5"
+                  y="-5"
+                  :width="NODE_W + 10"
+                  :height="NODE_H + 10"
+                  rx="12"
+                  fill="none"
+                  stroke="var(--status-failed)"
+                  stroke-width="2"
+                  opacity="0"
+                  pointer-events="none"
+                />
+
+                <!-- Event-driven Tool Activity Ring -->
+                <rect
+                  :data-tool-ring="node.agent.id"
+                  x="-3"
+                  y="-3"
+                  :width="NODE_W + 6"
+                  :height="NODE_H + 6"
+                  rx="11"
+                  fill="none"
+                  stroke="var(--status-ready)"
+                  stroke-width="1.6"
+                  opacity="0"
+                  pointer-events="none"
+                />
+
                 <!-- Thinking gentle halo ring -->
                 <rect
                   v-if="getNodeStatus(node.agent.id) === 'thinking'"
@@ -932,7 +1140,7 @@ function agentHandle(agentId?: string | null): string {
                   </text>
                 </g>
 
-                <!-- Status Pill (Geometric Icon + Label) -->
+                <!-- Status Pill -->
                 <g transform="translate(41, 26)">
                   <rect
                     x="0"
@@ -990,6 +1198,65 @@ function agentHandle(agentId?: string | null): string {
       </div>
     </div>
 
+    <!-- Interactive Timeline Scrubber + Fork & Replay Bar -->
+    <div class="scrubber-bar">
+      <div class="scrubber-bar__slider-group">
+        <span class="scrubber-label mono-num">
+          {{
+            pStore.arenaSnapshots.length === 0
+              ? '等待时间线快照'
+              : activeSnapshot
+                ? `回放 #${activeSnapshot.seq} / #${maxSnapshotSeq}`
+                : `实时 #${maxSnapshotSeq}`
+          }}
+        </span>
+        <input
+          type="range"
+          class="scrubber-range"
+          aria-label="拖动回放历史事件快照"
+          :min="minSnapshotSeq"
+          :max="Math.max(minSnapshotSeq, maxSnapshotSeq)"
+          :value="sliderSeq"
+          :disabled="pStore.arenaSnapshots.length === 0"
+          @input="onScrubInput"
+        />
+        <button
+          v-if="pStore.arenaScrubSeq !== null"
+          type="button"
+          class="scrubber-reset-btn"
+          title="回到实时状态"
+          @click="pStore.scrubArenaTimeline(null)"
+        >
+          <RotateCcw :size="11" />
+          <span>实时</span>
+        </button>
+      </div>
+
+      <div class="scrubber-bar__fork-group">
+        <select
+          v-model="forkTweak"
+          class="fork-select"
+          aria-label="分叉重演参数调整"
+          :disabled="pStore.arenaSnapshots.length === 0"
+        >
+          <option value="none">不改参数</option>
+          <option value="strong_model">切换强模型 mock-strong</option>
+          <option value="cost_directive">注入降本指令</option>
+        </select>
+
+        <LabButton
+          size="sm"
+          variant="secondary"
+          data-testid="fork-replay-btn"
+          :disabled="pStore.arenaSnapshots.length === 0"
+          @click="handleForkReplay"
+        >
+          <GitFork :size="12" />
+          <span>从此分叉重演 (Fork &amp; Replay)</span>
+        </LabButton>
+      </div>
+    </div>
+
     <!-- Bottom Event-Driven Execution Timeline -->
     <div class="sim-timeline">
       <div class="sim-timeline__header">
@@ -1000,7 +1267,7 @@ function agentHandle(agentId?: string | null): string {
             {{ pStore.arenaEvents.length }} events
           </span>
         </div>
-        <span class="sim-timeline__hint">点击事件定位对应 Agent</span>
+        <span class="sim-timeline__hint">点击事件回看快照并定位 Agent</span>
       </div>
 
       <div class="sim-timeline__list pane-scroll">
@@ -1009,7 +1276,8 @@ function agentHandle(agentId?: string | null): string {
           :key="ev.seq"
           type="button"
           class="event-row mono"
-          @click="ev.agent_id && pStore.selectArenaAgent(ev.agent_id)"
+          :class="{ 'is-scrubbed': pStore.arenaScrubSeq === ev.seq }"
+          @click="handleEventRowClick(ev)"
         >
           <span class="ev-seq mono-num">#{{ ev.seq }}</span>
           <span class="ev-time mono-num">{{ formatEventTime(ev.ts) }}</span>
@@ -1021,7 +1289,7 @@ function agentHandle(agentId?: string | null): string {
         </button>
 
         <p v-if="reversedEvents.length === 0" class="timeline-empty-msg">
-          点击上方「运行协作」启动事件驱动的多 Agent 仿真；每个思考、工具调用、消息传递与审批事件将实时显示在此。
+          点击「运行协作」或「30s Live Chaos Demo」启动事件驱动的多 Agent 仿真；每个思考、工具调用、消息传递、故障恢复与审批事件将实时显示在此。
         </p>
       </div>
     </div>
@@ -1042,7 +1310,7 @@ function agentHandle(agentId?: string | null): string {
   display: flex;
   flex-direction: column;
   flex: 1;
-  min-height: 220px;
+  min-height: 200px;
   overflow: hidden;
 }
 
@@ -1051,7 +1319,7 @@ function agentHandle(agentId?: string | null): string {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 14px;
+  padding: 7px 14px;
   background-color: var(--bg-panel);
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
@@ -1062,6 +1330,7 @@ function agentHandle(agentId?: string | null): string {
   align-items: center;
   gap: 7px;
   min-width: 0;
+  flex-wrap: wrap;
 }
 
 .sim-icon {
@@ -1085,12 +1354,37 @@ function agentHandle(agentId?: string | null): string {
   text-transform: capitalize;
 }
 
+.scrub-preview-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 4px 0 8px;
+  border-radius: var(--radius-pill);
+  background-color: var(--status-waiting-tint);
+  color: var(--status-waiting);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.scrub-live-btn {
+  height: 17px;
+  padding: 0 7px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 10px;
+  font-weight: 600;
+}
+
 .sim-legend {
   display: flex;
   align-items: center;
   gap: 10px;
   font-size: 11px;
   color: var(--ink-secondary);
+  flex-shrink: 0;
 }
 
 .legend-item {
@@ -1127,7 +1421,7 @@ function agentHandle(agentId?: string | null): string {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 8px 12px;
+  padding: 6px 12px;
   background-color: var(--bg-canvas);
 }
 
@@ -1135,7 +1429,7 @@ function agentHandle(agentId?: string | null): string {
   display: block;
   width: 100%;
   height: 100%;
-  max-height: 300px;
+  max-height: 276px;
 }
 
 .sim-node {
@@ -1148,10 +1442,74 @@ function agentHandle(agentId?: string | null): string {
   stroke-width: 2;
 }
 
+/* Interactive Scrubber + Fork Bar */
+.scrubber-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 12px;
+  background-color: var(--bg-panel);
+  border-top: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.scrubber-bar__slider-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 180px;
+}
+
+.scrubber-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.scrubber-range {
+  flex: 1;
+  min-width: 80px;
+  accent-color: var(--accent-primary);
+}
+
+.scrubber-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 10.5px;
+}
+
+.scrubber-bar__fork-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.fork-select {
+  height: 28px;
+  padding: 0 7px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 11px;
+}
+
 /* Bottom Event Timeline */
 .sim-timeline {
-  height: 164px;
-  min-height: 132px;
+  height: 146px;
+  min-height: 118px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -1165,7 +1523,7 @@ function agentHandle(agentId?: string | null): string {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 32px;
+  height: 30px;
   padding: 0 12px;
   background-color: var(--bg-panel);
   border-bottom: 1px solid var(--border-subtle);
@@ -1179,18 +1537,18 @@ function agentHandle(agentId?: string | null): string {
 }
 
 .sim-timeline__title {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--ink-primary);
 }
 
 .sim-timeline__count {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--ink-muted);
 }
 
 .sim-timeline__hint {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--ink-muted);
 }
 
@@ -1207,7 +1565,7 @@ function agentHandle(agentId?: string | null): string {
   width: 100%;
   text-align: left;
   display: grid;
-  grid-template-columns: 34px 56px 132px 92px minmax(0, 1fr);
+  grid-template-columns: 34px 56px 128px 88px minmax(0, 1fr);
   gap: 6px;
   align-items: center;
   padding: 4px 6px;
@@ -1221,6 +1579,11 @@ function agentHandle(agentId?: string | null): string {
 
 .event-row:hover {
   background-color: var(--bg-well);
+}
+
+.event-row.is-scrubbed {
+  background-color: var(--accent-tint);
+  box-shadow: inset 2px 0 0 var(--accent-primary);
 }
 
 .ev-seq,
@@ -1283,7 +1646,7 @@ function agentHandle(agentId?: string | null): string {
 }
 
 .timeline-empty-msg {
-  padding: 12px 8px;
+  padding: 10px 8px;
   font-size: 12px;
   color: var(--ink-muted);
   line-height: 1.5;
@@ -1291,8 +1654,8 @@ function agentHandle(agentId?: string | null): string {
 
 @media (max-height: 840px) {
   .sim-timeline {
-    height: 136px;
-    min-height: 118px;
+    height: 120px;
+    min-height: 104px;
   }
 }
 </style>

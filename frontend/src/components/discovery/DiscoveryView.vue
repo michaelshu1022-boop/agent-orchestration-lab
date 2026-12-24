@@ -14,11 +14,17 @@ import {
   FlaskConical,
   Globe,
   ArrowRight,
+  Star,
+  Gift,
+  Lock,
+  Unlock,
 } from 'lucide-vue-next'
 import {
   useLabStore,
   usePlaygroundStore,
   type DiscoveryFeaturedItem,
+  type MissionConstraint,
+  type MissionUnlockReward,
   type PlaygroundCollections,
 } from '@/contracts'
 import LabButton from '@/components/ui/LabButton.vue'
@@ -99,6 +105,37 @@ function launchTeamInArena(teamId: string) {
 function progressPercent(cur: number, target: number): number {
   if (target <= 0) return 0
   return Math.min(100, Math.round((cur / target) * 100))
+}
+
+function formatConstraintSpec(c: MissionConstraint): string {
+  if (typeof c.target === 'boolean') return c.label
+  const unit = c.unit ?? ''
+  if (c.type === 'max_cost_usd') return `${c.label} <= $${c.target}`
+  if (c.type === 'max_latency_ms') return `${c.label} <= ${c.target}${unit}`
+  if (c.type === 'min_quality' || c.type === 'min_agents') {
+    return `${c.label} >= ${c.target}${unit}`
+  }
+  return `${c.label}: ${c.target}${unit}`
+}
+
+const allRewards = computed<Array<{ reward: MissionUnlockReward; unlocked: boolean; sourceTitle: string }>>(() => {
+  const list: Array<{ reward: MissionUnlockReward; unlocked: boolean; sourceTitle: string }> = []
+  for (const ch of pStore.challenges) {
+    if (ch.reward) {
+      list.push({
+        reward: ch.reward,
+        unlocked: pStore.unlockedRewardIds.includes(ch.reward.id),
+        sourceTitle: ch.title,
+      })
+    }
+  }
+  return list
+})
+
+const REWARD_KIND_LABELS: Record<MissionUnlockReward['kind'], string> = {
+  chaos_preset: '混沌压测预设',
+  pro_archetype: '高阶角色原型',
+  strategy_recipe: '策略优化配方',
 }
 </script>
 
@@ -323,15 +360,15 @@ function progressPercent(cur: number, target: number): number {
           </div>
         </section>
 
-        <!-- SECTION B: Daily & Stage Challenges -->
+        <!-- SECTION B: Playable Missions (Daily & Stage Challenges) -->
         <section
           v-if="activeSection === 'all' || activeSection === 'challenges'"
           class="disc-block"
         >
           <div class="block-head">
             <div>
-              <h2>挑战任务 (Daily &amp; Stage Challenges)</h2>
-              <p>每项挑战均绑定真实运行事件校验，完成后自动持久化进度。</p>
+              <h2>可玩任务挑战 (Playable Missions)</h2>
+              <p>每项任务均带实时硬约束 HUD、1–3 星评级与本地持久化实验室奖励解锁。</p>
             </div>
             <span class="progress-badge mono-num">
               已完成 {{ completedChallengesCount }} / {{ pStore.challenges.length }}
@@ -348,7 +385,7 @@ function progressPercent(cur: number, target: number): number {
               <div class="challenge-card__head">
                 <div class="challenge-badges">
                   <span class="cat-pill">
-                    {{ ch.category === 'daily' ? '每日挑战' : '阶段挑战' }}
+                    {{ ch.category === 'daily' ? '每日任务' : '阶段挑战' }}
                   </span>
                   <span
                     class="done-pill"
@@ -356,27 +393,47 @@ function progressPercent(cur: number, target: number): number {
                   >
                     <CheckCircle2 v-if="ch.completed" :size="12" />
                     <Circle v-else :size="12" />
-                    <span>{{ ch.completed ? '已完成' : '待挑战' }}</span>
+                    <span>{{ ch.completed ? '已通关' : '待挑战' }}</span>
                   </span>
                 </div>
-                <span class="runtime-mini mono">{{ ch.target_module }}</span>
+
+                <!-- 1-3 Star Rating Display -->
+                <div class="star-row" :aria-label="`当前星级 ${ch.stars ?? 0} / 3`">
+                  <Star
+                    v-for="idx in 3"
+                    :key="idx"
+                    :size="13"
+                    class="star-icon"
+                    :class="{ 'is-earned': idx <= (ch.stars ?? 0) }"
+                    :fill="idx <= (ch.stars ?? 0) ? 'currentColor' : 'none'"
+                  />
+                </div>
               </div>
 
               <h3 class="challenge-card__title">{{ ch.title }}</h3>
               <p class="challenge-card__desc">{{ ch.description }}</p>
+
+              <!-- Real Mission Constraint Pills -->
+              <div v-if="ch.constraints && ch.constraints.length > 0" class="constraint-pills">
+                <span
+                  v-for="c in ch.constraints"
+                  :key="c.id"
+                  class="constraint-pill mono"
+                >
+                  {{ formatConstraintSpec(c) }}
+                </span>
+              </div>
 
               <div class="challenge-meta">
                 <div class="ch-line">
                   <span class="ch-k">任务目标</span>
                   <span class="ch-v">{{ ch.objective }}</span>
                 </div>
-                <div class="ch-line">
-                  <span class="ch-k">完成条件</span>
-                  <ul class="ch-reqs">
-                    <li v-for="(req, idx) in ch.requirements" :key="idx">
-                      {{ req }}
-                    </li>
-                  </ul>
+                <div v-if="ch.star_thresholds" class="ch-line">
+                  <span class="ch-k">星级门槛</span>
+                  <span class="ch-v">
+                    2星: {{ ch.star_thresholds.two_star }} · 3星: {{ ch.star_thresholds.three_star }}
+                  </span>
                 </div>
                 <div class="ch-line">
                   <span class="ch-k">验收标准</span>
@@ -384,14 +441,35 @@ function progressPercent(cur: number, target: number): number {
                 </div>
               </div>
 
+              <!-- Unlockable Reward Strip -->
+              <div v-if="ch.reward" class="reward-strip">
+                <Gift :size="12" class="reward-icon" />
+                <span class="reward-title">解锁奖励: {{ ch.reward.title }}</span>
+                <span
+                  class="reward-state"
+                  :class="
+                    pStore.unlockedRewardIds.includes(ch.reward.id)
+                      ? 'is-unlocked'
+                      : 'is-locked'
+                  "
+                >
+                  {{
+                    pStore.unlockedRewardIds.includes(ch.reward.id)
+                      ? '已解锁'
+                      : '未解锁'
+                  }}
+                </span>
+              </div>
+
               <div class="challenge-card__foot">
+                <span class="runtime-mini mono">{{ ch.target_module }}</span>
                 <LabButton
                   size="sm"
                   :variant="ch.completed ? 'secondary' : 'primary'"
-                  @click="pStore.launchChallenge(ch.id)"
+                  @click="pStore.startMission(ch.id)"
                 >
                   <Play :size="12" />
-                  <span>{{ ch.completed ? '再次体验' : '立即挑战' }}</span>
+                  <span>{{ ch.completed ? '再次冲星' : '开始任务挑战' }}</span>
                 </LabButton>
               </div>
             </article>
@@ -452,6 +530,45 @@ function progressPercent(cur: number, target: number): number {
                 </span>
               </div>
             </article>
+          </div>
+
+          <!-- Persistent Local Lab Rewards Shelf -->
+          <div v-if="allRewards.length > 0" class="sub-block">
+            <div class="block-head">
+              <div>
+                <h2>已解锁实验室奖励 (Persistent Local Unlocks)</h2>
+                <p>完成任务挑战即可永久解锁混沌压测预设、高阶角色原型与策略配方（本地 localStorage 持久化）。</p>
+              </div>
+              <span class="progress-badge mono-num">
+                已解锁 {{ pStore.unlockedRewardIds.length }} / {{ allRewards.length }}
+              </span>
+            </div>
+
+            <div class="rewards-grid">
+              <div
+                v-for="entry in allRewards"
+                :key="entry.reward.id"
+                class="reward-card"
+                :class="{ 'is-unlocked': entry.unlocked }"
+              >
+                <div class="reward-card__top">
+                  <span class="reward-kind-pill">
+                    {{ REWARD_KIND_LABELS[entry.reward.kind] }}
+                  </span>
+                  <span
+                    class="done-pill"
+                    :class="entry.unlocked ? 'is-done' : 'is-pending'"
+                  >
+                    <Unlock v-if="entry.unlocked" :size="11" />
+                    <Lock v-else :size="11" />
+                    <span>{{ entry.unlocked ? '已解锁' : '待解锁' }}</span>
+                  </span>
+                </div>
+                <h3>{{ entry.reward.title }}</h3>
+                <p>{{ entry.reward.description }}</p>
+                <span class="reward-source">来源任务：{{ entry.sourceTitle }}</span>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -1060,7 +1177,131 @@ function progressPercent(cur: number, target: number): number {
 .challenge-card__foot {
   margin-top: auto;
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.star-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.star-icon {
+  color: var(--border-active);
+}
+
+.star-icon.is-earned {
+  color: var(--agent-judge);
+}
+
+.constraint-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.constraint-pill {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent-tint);
+  color: var(--accent-primary);
+}
+
+.reward-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: var(--radius-control);
+  background-color: var(--bg-well);
+  font-size: 11.5px;
+}
+
+.reward-icon {
+  color: var(--agent-judge);
+  flex-shrink: 0;
+}
+
+.reward-title {
+  flex: 1;
+  color: var(--ink-primary);
+  font-weight: 500;
+}
+
+.reward-state {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+}
+
+.reward-state.is-unlocked {
+  background-color: var(--status-completed-tint);
+  color: var(--status-completed);
+}
+
+.reward-state.is-locked {
+  background-color: var(--status-pending-tint);
+  color: var(--status-pending);
+}
+
+.rewards-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.reward-card {
+  padding: 13px 14px;
+  border-radius: var(--radius-card);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  opacity: 0.78;
+}
+
+.reward-card.is-unlocked {
+  border-color: var(--agent-judge);
+  opacity: 1;
+}
+
+.reward-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.reward-kind-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background-color: var(--agent-judge-soft);
+  color: var(--agent-judge);
+}
+
+.reward-card h3 {
+  font-size: 13px;
+}
+
+.reward-card p {
+  font-size: 12px;
+  color: var(--ink-secondary);
+  line-height: 1.45;
+}
+
+.reward-source {
+  font-size: 11px;
+  color: var(--ink-muted);
+  margin-top: auto;
 }
 
 /* Achievements */

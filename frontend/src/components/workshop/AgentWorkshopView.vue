@@ -18,6 +18,10 @@ import {
   Sliders,
   UserCircle2,
   Info,
+  Zap,
+  ShieldCheck,
+  AlertTriangle,
+  FlaskConical,
 } from 'lucide-vue-next'
 import {
   useLabStore,
@@ -38,6 +42,7 @@ const currentStep = ref<1 | 2 | 3 | 4 | 5>(1)
 const editingAgentId = ref<string | null>(null)
 const customToolInput = ref('')
 const saveNotice = ref<string | null>(null)
+const sandboxInjectChaos = ref(false)
 
 const ROLE_OPTIONS: Array<{
   role: AgentRoleArchetype
@@ -194,6 +199,7 @@ function makeDefaultDraft(): Omit<
     color_token: '--agent-strategist',
     description: '专注复杂业务拆解与多方案权衡的策略分析 Agent。',
     personality: '理性克制、善用量化依据与反事实推演',
+    skepticism: 64,
     provider: 'mock',
     model_id: 'mock-balanced',
     temperature: 0.4,
@@ -233,6 +239,15 @@ function selectRoleArchetype(role: AgentRoleArchetype) {
     if (!draft.personality.trim()) {
       draft.personality = meta.defaultPersonality
     }
+    const defaultSkep: Record<AgentRoleArchetype, number> = {
+      researcher: 55,
+      strategist: 62,
+      executor: 32,
+      critic: 88,
+      judge: 78,
+      coordinator: 48,
+    }
+    draft.skepticism = defaultSkep[role]
   }
 }
 
@@ -285,11 +300,12 @@ function resetDraft() {
   currentStep.value = 1
 }
 
-function saveDraft(): CustomAgentProfile | null {
-  const cleanName = draft.name.trim()
-  if (!cleanName) return null
-
-  const payload: Omit<CustomAgentProfile, 'id' | 'created_at' | 'is_official'> = {
+function buildDraftPayload(): Omit<
+  CustomAgentProfile,
+  'id' | 'created_at' | 'is_official'
+> {
+  const cleanName = draft.name.trim() || 'Custom Agent'
+  return {
     name: cleanName,
     handle: normalizeHandle(draft.handle, cleanName),
     role: draft.role,
@@ -297,6 +313,7 @@ function saveDraft(): CustomAgentProfile | null {
     color_token: draftRoleMeta.value.colorToken,
     description: draft.description.trim() || `${cleanName} 协作角色`,
     personality: draft.personality.trim() || draftRoleMeta.value.defaultPersonality,
+    skepticism: Number(draft.skepticism ?? 50),
     provider: draft.provider,
     model_id: draft.model_id,
     temperature: Number(draft.temperature),
@@ -312,6 +329,13 @@ function saveDraft(): CustomAgentProfile | null {
     response_style: draft.response_style,
     failure_handling: draft.failure_handling,
   }
+}
+
+function saveDraft(): CustomAgentProfile | null {
+  const cleanName = draft.name.trim()
+  if (!cleanName) return null
+
+  const payload = buildDraftPayload()
 
   let saved: CustomAgentProfile | null = null
   if (editingAgentId.value) {
@@ -331,6 +355,63 @@ function saveDraft(): CustomAgentProfile | null {
 
   return saved
 }
+
+async function handleRunSandbox() {
+  await pStore.runWorkshopSandboxTest(buildDraftPayload(), sandboxInjectChaos.value)
+}
+
+// Live Trait Impact Coupling Calculations
+const projectedDebateTone = computed(() => {
+  const sk = draft.skepticism ?? 50
+  if (sk >= 75) return '强质疑反驳 · 自动拦截幻觉与弱假设'
+  if (sk >= 50) return '审慎平衡 · 结构化验证关键论点'
+  return '协作推进 · 优先快速达成共识落地'
+})
+
+const projectedCostLatency = computed(() => {
+  const m = draft.model_id
+  const toolExtra = draft.skills.length >= 4 ? ' + 多工具开销' : ''
+  if (m.includes('strong') || m.includes('pro') || m.includes('72b')) {
+    return `高深度 / 较高成本${toolExtra}`
+  }
+  if (m.includes('fast') || m.includes('flash')) {
+    return `极速响应 / 低成本${toolExtra}`
+  }
+  return `均衡耗时 / 中等成本${toolExtra}`
+})
+
+const projectedResilience = computed(() => {
+  if (draft.failure_handling === 'retry') return '高自愈 (崩溃自动退避重试)'
+  if (draft.failure_handling === 'fallback') return '稳健降级 (故障切换备用模型)'
+  return '安全升级 (失败立即上报 Leader)'
+})
+
+const previewSynergies = computed(() => {
+  const activeTeam =
+    pStore.teams.find((t) => t.id === pStore.activeTeamId) ?? pStore.teams[0]
+  const baseIds = activeTeam ? [...activeTeam.member_ids] : []
+  if (editingAgentId.value && !baseIds.includes(editingAgentId.value)) {
+    baseIds.push(editingAgentId.value)
+  }
+  const baseBadges = pStore.computeTeamSynergies(baseIds)
+  const sk = draft.skepticism ?? 50
+  const extra: Array<{ id: string; kind: 'synergy' | 'conflict' | 'resilience'; title: string }> = []
+  if (sk >= 72) {
+    extra.push({
+      id: 'draft-skep',
+      kind: 'resilience',
+      title: `强质疑防线 (Skepticism ${sk})`,
+    })
+  }
+  if (draft.temperature >= 0.7 && sk >= 70) {
+    extra.push({
+      id: 'draft-tension',
+      kind: 'conflict',
+      title: '高创意 × 高质疑张力 (+辩论深度)',
+    })
+  }
+  return [...extra, ...baseBadges.slice(0, 2)]
+})
 
 function handleSaveAndUseInArena() {
   const saved = saveDraft()
@@ -361,6 +442,7 @@ function editAgentInWizard(agent: CustomAgentProfile) {
     color_token: agent.color_token,
     description: agent.description,
     personality: agent.personality,
+    skepticism: agent.skepticism ?? 55,
     provider: agent.provider,
     model_id: agent.model_id,
     temperature: agent.temperature,
@@ -389,6 +471,7 @@ function duplicateAgent(agent: CustomAgentProfile) {
     color_token: agent.color_token,
     description: agent.description,
     personality: agent.personality,
+    skepticism: agent.skepticism ?? 55,
     provider: agent.provider,
     model_id: agent.model_id,
     temperature: agent.temperature,
@@ -649,6 +732,27 @@ function roleSoft(role: AgentRoleArchetype): string {
                 class="lab-input"
               />
             </div>
+
+            <div class="lab-field">
+              <div class="label-between">
+                <label class="lab-label" for="ws-skepticism">质疑度 (Skepticism · 影响辩论语气与幻觉拦截)</label>
+                <span class="mono-num temp-readout">{{ draft.skepticism ?? 50 }} / 100</span>
+              </div>
+              <input
+                id="ws-skepticism"
+                v-model.number="draft.skepticism"
+                type="range"
+                min="0"
+                max="100"
+                step="2"
+                class="studio-range"
+              />
+              <div class="range-hints">
+                <span>0 协作温和</span>
+                <span>50 平衡核验</span>
+                <span>100 严苛反驳</span>
+              </div>
+            </div>
           </div>
 
           <!-- Step 2: Intelligence -->
@@ -886,6 +990,13 @@ function roleSoft(role: AgentRoleArchetype): string {
               </div>
             </div>
 
+            <div class="info-callout">
+              <Info :size="14" class="info-callout__icon" />
+              <span>
+                当前质疑度 <strong class="mono-num">{{ draft.skepticism ?? 50 }}/100</strong>（{{ projectedDebateTone }}）将与上述系统指令、表达风格共同驱动 Arena 辩论与故障拦截表现。
+              </span>
+            </div>
+
             <div class="lab-field">
               <label class="lab-label" for="ws-sys-inst">System Instructions (核心系统指令)</label>
               <textarea
@@ -1075,6 +1186,98 @@ function roleSoft(role: AgentRoleArchetype): string {
               风格：{{ draft.response_style }} · 容错：{{ draft.failure_handling }}
             </p>
             <p class="pv-inst">{{ draft.system_instructions }}</p>
+          </div>
+
+          <div class="preview-block">
+            <span class="pv-label">实时特质影响预测 (Trait Coupling)</span>
+            <div class="trait-impact-list">
+              <div class="trait-row">
+                <span class="trait-k">辩论语气</span>
+                <span class="trait-v">{{ projectedDebateTone }}</span>
+              </div>
+              <div class="trait-row">
+                <span class="trait-k">成本/延迟</span>
+                <span class="trait-v">{{ projectedCostLatency }}</span>
+              </div>
+              <div class="trait-row">
+                <span class="trait-k">抗崩溃韧性</span>
+                <span class="trait-v">{{ projectedResilience }}</span>
+              </div>
+            </div>
+            <div v-if="previewSynergies.length > 0" class="pv-tags">
+              <span
+                v-for="syn in previewSynergies"
+                :key="syn.id"
+                class="pv-syn-tag"
+                :class="`pv-syn-tag--${syn.kind}`"
+              >
+                {{ syn.title }}
+              </span>
+            </div>
+          </div>
+
+          <!-- 1-Click Workshop Sandbox Test -->
+          <div class="sandbox-box">
+            <div class="sandbox-box__head">
+              <span class="sandbox-title">
+                <FlaskConical :size="12" />
+                <span>即时沙盒试跑</span>
+              </span>
+              <label class="sandbox-chaos-toggle">
+                <input v-model="sandboxInjectChaos" type="checkbox" />
+                <span>附带崩溃压测</span>
+              </label>
+            </div>
+
+            <LabButton
+              variant="secondary"
+              size="sm"
+              class="pv-cta"
+              data-testid="workshop-sandbox-btn"
+              :disabled="pStore.workshopSandbox.running || draft.name.trim().length === 0"
+              @click="handleRunSandbox"
+            >
+              <Zap :size="13" />
+              <span>
+                {{ pStore.workshopSandbox.running ? '正在执行真实事件试跑...' : '1-Click 沙盒试跑' }}
+              </span>
+            </LabButton>
+
+            <div
+              v-if="pStore.workshopSandbox.sample_message"
+              class="sandbox-result"
+            >
+              <div class="sandbox-res-top">
+                <span
+                  class="survival-pill"
+                  :class="pStore.workshopSandbox.chaos_survived ? 'is-ok' : 'is-warn'"
+                >
+                  <ShieldCheck v-if="pStore.workshopSandbox.chaos_survived" :size="11" />
+                  <AlertTriangle v-else :size="11" />
+                  <span>
+                    {{ pStore.workshopSandbox.chaos_survived ? '抗崩溃存活' : '触发降级' }}
+                  </span>
+                </span>
+                <span class="mono-num sandbox-stats">
+                  {{ pStore.workshopSandbox.tokens }}t · {{ pStore.workshopSandbox.latency_ms }}ms · ${{ pStore.workshopSandbox.estimated_cost_usd.toFixed(4) }}
+                </span>
+              </div>
+
+              <p class="sandbox-msg">{{ pStore.workshopSandbox.sample_message }}</p>
+              <div class="sandbox-meta mono">
+                工具: {{ pStore.workshopSandbox.tool_used }} · {{ pStore.workshopSandbox.resilience_note }}
+              </div>
+
+              <div v-if="pStore.workshopSandbox.events.length > 0" class="sandbox-events">
+                <span
+                  v-for="ev in pStore.workshopSandbox.events"
+                  :key="ev.seq"
+                  class="sb-ev-chip mono"
+                >
+                  {{ ev.type }}
+                </span>
+              </div>
+            </div>
           </div>
 
           <LabButton
@@ -1838,6 +2041,161 @@ function roleSoft(role: AgentRoleArchetype): string {
 .pv-cta {
   width: 100%;
   margin-top: 4px;
+}
+
+.trait-impact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 9px;
+  border-radius: var(--radius-control);
+  background-color: var(--bg-well);
+  font-size: 11.5px;
+}
+
+.trait-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.trait-k {
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+.trait-v {
+  color: var(--ink-primary);
+  text-align: right;
+}
+
+.pv-syn-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+}
+
+.pv-syn-tag--synergy {
+  background-color: var(--status-completed-tint);
+  color: var(--status-completed);
+}
+
+.pv-syn-tag--resilience {
+  background-color: var(--status-ready-tint);
+  color: var(--status-ready);
+}
+
+.pv-syn-tag--conflict {
+  background-color: var(--status-retrying-tint);
+  color: var(--status-retrying);
+}
+
+/* 1-Click Sandbox Card */
+.sandbox-box {
+  padding: 10px;
+  border-radius: var(--radius-panel);
+  background-color: var(--bg-well);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sandbox-box__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sandbox-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.sandbox-chaos-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.sandbox-result {
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sandbox-res-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.survival-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+}
+
+.survival-pill.is-ok {
+  background-color: var(--status-completed-tint);
+  color: var(--status-completed);
+}
+
+.survival-pill.is-warn {
+  background-color: var(--status-waiting-tint);
+  color: var(--status-waiting);
+}
+
+.sandbox-stats {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+.sandbox-msg {
+  font-size: 11.5px;
+  color: var(--ink-primary);
+  line-height: 1.45;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.sandbox-meta {
+  font-size: 10.5px;
+  color: var(--ink-secondary);
+}
+
+.sandbox-events {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.sb-ev-chip {
+  font-size: 9.5px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent-tint);
+  color: var(--accent-primary);
 }
 
 /* Collection Grid */

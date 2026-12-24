@@ -1,13 +1,21 @@
 import type {
   AgentExecutionEvent,
   AgentExecutionEventType,
+  AgentLiveNodeState,
   AgentMessageRecord,
   AgentTeam,
   ArenaApprovalRequest,
+  ArenaChaosEvent,
+  ArenaForkComparison,
+  ChaosFaultType,
   CustomAgentProfile,
+  RaceCausalFactor,
+  RaceLaneId,
+  RaceLaneLiveState,
   StrategyMetrics,
   StrategyType,
   TeamCollaborationMode,
+  WorkshopSandboxResult,
 } from '@/contracts'
 import { deepClone } from './clone'
 import { STRATEGY_META_LIST } from './playgroundData'
@@ -35,9 +43,14 @@ function createSeededRng(seed: number): () => number {
   }
 }
 
-function modelPricingPer1M(modelId: string): { input: number; output: number; speedFactor: number; qualityBonus: number } {
+export function modelPricingPer1M(modelId: string): {
+  input: number
+  output: number
+  speedFactor: number
+  qualityBonus: number
+} {
   if (modelId.includes('fast') || modelId.includes('flash') || modelId.includes('groq')) {
-    return { input: 0.15, output: 0.6, speedFactor: 0.72, qualityBonus: -3 }
+    return { input: 0.15, output: 0.6, speedFactor: 0.7, qualityBonus: -3 }
   }
   if (modelId.includes('strong') || modelId.includes('70b')) {
     return { input: 2.5, output: 10.0, speedFactor: 1.28, qualityBonus: 5 }
@@ -45,18 +58,18 @@ function modelPricingPer1M(modelId: string): { input: number; output: number; sp
   return { input: 0.8, output: 2.4, speedFactor: 1.0, qualityBonus: 1 }
 }
 
-function pickPrimaryTool(agent: CustomAgentProfile): string {
-  if (agent.custom_tools.length > 0) return agent.custom_tools[0]!
+export function pickPrimaryTool(agent: Pick<CustomAgentProfile, 'skills' | 'custom_tools'>): string {
+  if (agent.custom_tools && agent.custom_tools.length > 0) return agent.custom_tools[0]!
   const skill = agent.skills[0]
   switch (skill) {
     case 'web_search':
-      return 'web_search_index'
+      return 'web_search'
     case 'browser':
       return 'browser_fetch'
     case 'code_execution':
-      return 'sandbox_code_exec'
+      return 'python_sandbox'
     case 'file_analysis':
-      return 'structured_doc_parser'
+      return 'csv_analyzer'
     default:
       return 'context_synthesizer'
   }
@@ -65,6 +78,17 @@ function pickPrimaryTool(agent: CustomAgentProfile): string {
 function shortGoalSnippet(goal: string): string {
   const cleaned = goal.trim().replace(/[。！？.!?]+$/g, '')
   return cleaned.length <= 26 ? cleaned : `${cleaned.slice(0, 26)}…`
+}
+
+function applySkepticismTone(baseText: string, agent: CustomAgentProfile): string {
+  const skep = agent.skepticism ?? 50
+  if (skep >= 70) {
+    return `[强质疑模式 · 质疑度 ${skep}] ${baseText} 重点挑战隐含假设并列出 2 项边界失效风险。`
+  }
+  if (agent.temperature >= 0.7) {
+    return `[高发散探索 · T=${agent.temperature.toFixed(2)}] ${baseText} 同时给出非共识创新替代路线。`
+  }
+  return baseText
 }
 
 // ---------------------------------------------------------------------------
@@ -79,6 +103,9 @@ export interface ArenaRunParams {
   speed: number
   requireApproval: boolean
   tokenBudget: number
+  modelOverrides?: Record<string, string>
+  initialDirectives?: Array<{ text: string; stance?: string }>
+  autoChaosDemo?: boolean
 }
 
 interface ArenaWaveStep {
@@ -123,8 +150,10 @@ function buildArenaWaves(params: ArenaRunParams): ArenaWaveStep[] {
 
   if (mode === 'debate') {
     const debaterA = a1
-    const debaterB = byRole('critic') ?? list.find((m) => m.id !== debaterA.id && m.id !== judge.id) ?? a3
-    const evidence = byRole('researcher') ?? list.find((m) => m.id !== debaterA.id && m.id !== debaterB.id) ?? a0
+    const debaterB =
+      byRole('critic') ?? list.find((m) => m.id !== debaterA.id && m.id !== judge.id) ?? a3
+    const evidence =
+      byRole('researcher') ?? list.find((m) => m.id !== debaterA.id && m.id !== debaterB.id) ?? a0
 
     return [
       {
@@ -135,15 +164,18 @@ function buildArenaWaves(params: ArenaRunParams): ArenaWaveStep[] {
             taskTitle: `采集「${snippet}」客观基准与正反事实`,
             toolName: pickPrimaryTool(evidence),
             toolOutput: '汇总 4 组行业基准指标、运维复杂度与演进案例数据',
-            output: `围绕「${snippet}」整理出核心性能指标、团队规模阈值与迁移成本基准，供辩论双方引用。`,
+            output: applySkepticismTone(
+              `围绕「${snippet}」整理出核心性能指标、团队规模阈值与迁移成本基准，供辩论双方引用。`,
+              evidence
+            ),
             messageTo: {
               targetId: debaterA.id,
               kind: 'handoff',
               summary: '移交客观基准数据与行业对标清单',
               content: '已完成正反方共用事实底座整理，标注了关键约束与数据置信度。',
             },
-            baseTokens: 540,
-            baseLatencyMs: 620,
+            baseTokens: 520,
+            baseLatencyMs: 580,
           },
         ],
       },
@@ -155,30 +187,39 @@ function buildArenaWaves(params: ArenaRunParams): ArenaWaveStep[] {
             taskTitle: '提出正方核心架构主张与长期收益论证',
             toolName: pickPrimaryTool(debaterA),
             toolOutput: '构建多情景收益矩阵：高并发扩展性与团队解耦得分领先',
-            output: `正方立论：针对「${snippet}」，推荐分域解耦演进路线以保障高吞吐与独立发布节奏。`,
+            output: applySkepticismTone(
+              `正方立论：针对「${snippet}」，推荐分域解耦演进路线以保障高吞吐与独立发布节奏。`,
+              debaterA
+            ),
             messageTo: {
               targetId: debaterB.id,
               kind: 'debate',
               summary: '提交正方主张：优先扩展性与独立演进能力',
               content: '提出 3 条量化论据，请反方就复杂度与一致性成本展开质询。',
             },
-            baseTokens: 660,
-            baseLatencyMs: 740,
+            baseTokens: 640,
+            baseLatencyMs: 700,
           },
           {
             agent: debaterB,
             taskTitle: '发起反方质询与隐藏风险揭露',
             toolName: pickPrimaryTool(debaterB),
             toolOutput: '审计出分布式事务开销与初期交付延迟风险 3 项',
-            output: `反方质询：指出过度拆分将带来分布式排查成本、跨服务延迟与一致性陷阱，建议清晰边界优先。`,
+            output: applySkepticismTone(
+              `反方质询：指出过度拆分将带来分布式排查成本、跨服务延迟与一致性陷阱，建议清晰边界优先。`,
+              debaterB
+            ),
             messageTo: {
               targetId: debaterA.id,
               kind: 'critique',
-              summary: '质询正方：初期运维复杂度与一致性成本过高',
+              summary:
+                (debaterB.skepticism ?? 50) >= 70
+                  ? '[强质疑] 反驳正方：初期运维复杂度与一致性成本显著超标'
+                  : '质询正方：初期运维复杂度与一致性成本过高',
               content: '列举 3 项反例，要求补充渐进拆分阈值与回滚边界。',
             },
-            baseTokens: 650,
-            baseLatencyMs: 760,
+            baseTokens: 630,
+            baseLatencyMs: 720,
           },
         ],
       },
@@ -195,15 +236,18 @@ function buildArenaWaves(params: ArenaRunParams): ArenaWaveStep[] {
             taskTitle: '综合正反论据与证据权重输出最终裁决',
             toolName: pickPrimaryTool(judge),
             toolOutput: '完成四维评分（可行性 93 / 风险可控 91 / 长期演进 90 / 成本 88）',
-            output: `最终裁决：采纳「清晰边界的模块化起步 + 热点域按指标渐进拆分」折中方案，明确 2 条触发拆分的量化红线。`,
+            output: applySkepticismTone(
+              `最终裁决：采纳「清晰边界的模块化起步 + 热点域按指标渐进拆分」折中方案，明确 2 条触发拆分的量化红线。`,
+              judge
+            ),
             messageTo: {
               targetId: debaterA.id,
               kind: 'verdict',
               summary: '发布最终裁决：分阶段模块化演进路线胜出',
               content: '综合正方扩展性诉求与反方复杂度警告，裁定采用双阶段演进方案。',
             },
-            baseTokens: 680,
-            baseLatencyMs: 720,
+            baseTokens: 650,
+            baseLatencyMs: 680,
           },
         ],
       },
@@ -212,8 +256,12 @@ function buildArenaWaves(params: ArenaRunParams): ArenaWaveStep[] {
 
   if (mode === 'competitive') {
     const contenderA = a1
-    const contenderB = a2.id !== contenderA.id ? a2 : list.find((m) => m.id !== contenderA.id) ?? a0
-    const auditor = byRole('critic') ?? list.find((m) => m.id !== contenderA.id && m.id !== contenderB.id) ?? a3
+    const contenderB =
+      a2.id !== contenderA.id ? a2 : list.find((m) => m.id !== contenderA.id) ?? a0
+    const auditor =
+      byRole('critic') ??
+      list.find((m) => m.id !== contenderA.id && m.id !== contenderB.id) ??
+      a3
 
     return [
       {
@@ -224,30 +272,36 @@ function buildArenaWaves(params: ArenaRunParams): ArenaWaveStep[] {
             taskTitle: `独立构思方案 A（策略驱动）：${snippet}`,
             toolName: pickPrimaryTool(contenderA),
             toolOutput: '方案 A 生成完毕：侧重分层价值主张与高留存关键路径',
-            output: `方案 A 主张聚焦高价值客群分层触达与自动化激活引导，预计 30 天转化提升显著。`,
+            output: applySkepticismTone(
+              `方案 A 主张聚焦高价值客群分层触达与自动化激活引导，预计 30 天转化提升显著。`,
+              contenderA
+            ),
             messageTo: {
               targetId: auditor.id,
               kind: 'handoff',
               summary: '提交竞选方案 A（策略分层路线）等待审计',
               content: '已附上投入产出比测算与风险假设清单。',
             },
-            baseTokens: 640,
-            baseLatencyMs: 720,
+            baseTokens: 610,
+            baseLatencyMs: 680,
           },
           {
             agent: contenderB,
             taskTitle: `独立构思方案 B（工程提效）：${snippet}`,
             toolName: pickPrimaryTool(contenderB),
             toolOutput: '方案 B 生成完毕：侧重产品内自动化提醒与低成本触达脚本',
-            output: `方案 B 主张通过产品内实时埋点触发精准干预流程，开发周期短且边际成本极低。`,
+            output: applySkepticismTone(
+              `方案 B 主张通过产品内实时埋点触发精准干预流程，开发周期短且边际成本极低。`,
+              contenderB
+            ),
             messageTo: {
               targetId: auditor.id,
               kind: 'handoff',
               summary: '提交竞选方案 B（低成本工程闭环）等待审计',
               content: '已附上自动化触发规则与可量化实验对照组设计。',
             },
-            baseTokens: 620,
-            baseLatencyMs: 690,
+            baseTokens: 590,
+            baseLatencyMs: 650,
           },
         ],
       },
@@ -259,15 +313,18 @@ function buildArenaWaves(params: ArenaRunParams): ArenaWaveStep[] {
             taskTitle: '横向审查方案 A 与方案 B 的可行性与短板',
             toolName: pickPrimaryTool(auditor),
             toolOutput: '双方案交叉审计完成：方案 B 落地周期短 40%，方案 A 上限更高',
-            output: `审计结论：方案 B 短期见效与成本控制领先，方案 A 的客群分层指标值得合并吸收。`,
+            output: applySkepticismTone(
+              `审计结论：方案 B 短期见效与成本控制领先，方案 A 的客群分层指标值得合并吸收。`,
+              auditor
+            ),
             messageTo: {
               targetId: judge.id,
               kind: 'critique',
               summary: '向 Judge 提交双方案优劣对照审计单',
               content: '标出了两套方案的执行瓶颈、依赖前提与互补融合点。',
             },
-            baseTokens: 590,
-            baseLatencyMs: 640,
+            baseTokens: 570,
+            baseLatencyMs: 610,
           },
         ],
       },
@@ -291,8 +348,8 @@ function buildArenaWaves(params: ArenaRunParams): ArenaWaveStep[] {
               summary: '公布竞赛结果：方案 B 胜出并进入最终交付',
               content: '确认方案 B 为主干方案，整合方案 A 分层漏斗作为验收基线。',
             },
-            baseTokens: 640,
-            baseLatencyMs: 680,
+            baseTokens: 610,
+            baseLatencyMs: 640,
           },
         ],
       },
@@ -320,8 +377,8 @@ function buildArenaWaves(params: ArenaRunParams): ArenaWaveStep[] {
               summary: `向 ${worker1.name} 与 ${worker2.name} 派发并行子任务`,
               content: '明确交付时间窗、输出格式与验收红线。',
             },
-            baseTokens: 560,
-            baseLatencyMs: 580,
+            baseTokens: 540,
+            baseLatencyMs: 560,
           },
         ],
       },
@@ -333,30 +390,36 @@ function buildArenaWaves(params: ArenaRunParams): ArenaWaveStep[] {
             taskTitle: '执行前置合规/情报核查子任务',
             toolName: pickPrimaryTool(worker1),
             toolOutput: '完成关键合规条款、依赖清单与风险基线整理',
-            output: `前置核查完成：确认核心约束边界与关键验收指标，无阻断性缺口。`,
+            output: applySkepticismTone(
+              `前置核查完成：确认核心约束边界与关键验收指标，无阻断性缺口。`,
+              worker1
+            ),
             messageTo: {
               targetId: a3.id,
               kind: 'handoff',
               summary: '提交前置核查成果进入质量复核',
               content: '已按 Coordinator 要求格式化全部证据条目。',
             },
-            baseTokens: 590,
-            baseLatencyMs: 660,
+            baseTokens: 570,
+            baseLatencyMs: 630,
           },
           {
             agent: worker2,
             taskTitle: '产出核心实施方案与可执行检查清单',
             toolName: pickPrimaryTool(worker2),
             toolOutput: '生成分步实施脚本、校验命令与回滚触发阈值',
-            output: `实施成果交付：产出可执行步骤清单、幂等保护机制与一键回退方案。`,
+            output: applySkepticismTone(
+              `实施成果交付：产出可执行步骤清单、幂等保护机制与一键回退方案。`,
+              worker2
+            ),
             messageTo: {
               targetId: a3.id,
               kind: 'handoff',
               summary: '提交实施交付包进入 Critic 复核',
               content: '附带核心路径自检日志与边界测试结论。',
             },
-            baseTokens: 650,
-            baseLatencyMs: 710,
+            baseTokens: 610,
+            baseLatencyMs: 670,
           },
         ],
       },
@@ -373,15 +436,18 @@ function buildArenaWaves(params: ArenaRunParams): ArenaWaveStep[] {
             taskTitle: '审查上下游交付物一致性与完备性',
             toolName: pickPrimaryTool(a3),
             toolOutput: '一致性校验 100% 通过，确认回滚路径无遗漏',
-            output: `复核通过：双分支产出口径统一，风险缓解条款完整，建议 Leader 签发。`,
+            output: applySkepticismTone(
+              `复核通过：双分支产出口径统一，风险缓解条款完整，建议 Leader 签发。`,
+              a3
+            ),
             messageTo: {
               targetId: coord.id,
               kind: 'critique',
               summary: '质量复核通过，移交 Coordinator 最终签发',
               content: '所有关键验收项均达标，可直接汇总归档。',
             },
-            baseTokens: 570,
-            baseLatencyMs: 610,
+            baseTokens: 550,
+            baseLatencyMs: 590,
           },
           {
             agent: coord,
@@ -389,8 +455,8 @@ function buildArenaWaves(params: ArenaRunParams): ArenaWaveStep[] {
             toolName: pickPrimaryTool(coord),
             toolOutput: '最终签发报告已归档，覆盖 100% 初始目标要求',
             output: `分层交付完成：已整合调研、实施与复核结论，形成可直接落地的「${snippet}」执行签发包。`,
-            baseTokens: 560,
-            baseLatencyMs: 560,
+            baseTokens: 540,
+            baseLatencyMs: 540,
           },
         ],
       },
@@ -407,15 +473,18 @@ function buildArenaWaves(params: ArenaRunParams): ArenaWaveStep[] {
           taskTitle: `调研「${snippet}」背景现状与关键机会点`,
           toolName: pickPrimaryTool(a0),
           toolOutput: '检索完成：整理 5 项竞品差异、核心用户痛点与可行性指标',
-          output: `调研结论：明确「${snippet}」的核心差异化切入点与 3 项关键约束，移交策略规划。`,
+          output: applySkepticismTone(
+            `调研结论：明确「${snippet}」的核心差异化切入点与 3 项关键约束，移交策略规划。`,
+            a0
+          ),
           messageTo: {
             targetId: a1.id,
             kind: 'handoff',
             summary: `移交调研事实清单给 ${a1.name}`,
             content: '已汇总市场/技术基准与核心机会，请制定分阶段执行策略。',
           },
-          baseTokens: 560,
-          baseLatencyMs: 610,
+          baseTokens: 540,
+          baseLatencyMs: 580,
         },
       ],
     },
@@ -427,15 +496,18 @@ function buildArenaWaves(params: ArenaRunParams): ArenaWaveStep[] {
           taskTitle: '制定差异化策略路线与优先级里程碑',
           toolName: pickPrimaryTool(a1),
           toolOutput: '生成三阶段策略路线图与核心 KPI 验收标准',
-          output: `策略方案：围绕高杠杆切入点确立阶段目标、资源分配与风险止损线，交由 ${a2.name} 落地。`,
+          output: applySkepticismTone(
+            `策略方案：围绕高杠杆切入点确立阶段目标、资源分配与风险止损线，交由 ${a2.name} 落地。`,
+            a1
+          ),
           messageTo: {
             targetId: a2.id,
             kind: 'handoff',
             summary: `移交策略蓝图给 ${a2.name} 执行落地`,
             content: '包含清晰里程碑与可量化交付标准。',
           },
-          baseTokens: 640,
-          baseLatencyMs: 700,
+          baseTokens: 610,
+          baseLatencyMs: 660,
         },
       ],
     },
@@ -452,30 +524,36 @@ function buildArenaWaves(params: ArenaRunParams): ArenaWaveStep[] {
           taskTitle: '产出可执行交付方案与落地检查清单',
           toolName: pickPrimaryTool(a2),
           toolOutput: '构建完成：包含执行步骤、责任分工与验收脚本',
-          output: `执行交付：已将策略转化为可执行步骤清单、观测指标与应急回滚方案。`,
+          output: applySkepticismTone(
+            `执行交付：已将策略转化为可执行步骤清单、观测指标与应急回滚方案。`,
+            a2
+          ),
           messageTo: {
             targetId: a3.id,
             kind: 'handoff',
             summary: `提交执行交付物请 ${a3.name} 审校`,
             content: '已完成落地拆解与自检，请核查潜在漏洞。',
           },
-          baseTokens: 620,
-          baseLatencyMs: 680,
+          baseTokens: 590,
+          baseLatencyMs: 650,
         },
         {
           agent: a3,
           taskTitle: '端到端质量审查与最终交付签核',
           toolName: pickPrimaryTool(a3),
           toolOutput: '一致性与目标覆盖度核验 95/100，补充 1 条风险监控建议',
-          output: `协作终审通过：方案完整覆盖「${snippet}」全部核心诉求，风险缓解措施齐备，可以正式交付。`,
+          output: applySkepticismTone(
+            `协作终审通过：方案完整覆盖「${snippet}」全部核心诉求，风险缓解措施齐备，可以正式交付。`,
+            a3
+          ),
           messageTo: {
             targetId: a1.id,
             kind: 'critique',
             summary: '质量审校通过并附 1 条上线观测建议',
             content: '整体逻辑闭环完整，建议在首周重点监测核心留存与错误率指标。',
           },
-          baseTokens: 590,
-          baseLatencyMs: 640,
+          baseTokens: 570,
+          baseLatencyMs: 610,
         },
       ],
     },
@@ -483,11 +561,12 @@ function buildArenaWaves(params: ArenaRunParams): ArenaWaveStep[] {
 }
 
 // ---------------------------------------------------------------------------
-// Event-Driven PlaygroundMockEngine
+// Event-Driven PlaygroundMockEngine (with Chaos, Hot-Swap, Directives & Demo)
 // ---------------------------------------------------------------------------
 
 export class PlaygroundMockEngine {
   private listeners = new Set<(event: AgentExecutionEvent) => void>()
+  private chaosListeners = new Set<(chaos: ArenaChaosEvent) => void>()
   private timers: Array<ReturnType<typeof setTimeout>> = []
   private paused = false
   private terminated = false
@@ -497,12 +576,20 @@ export class PlaygroundMockEngine {
   private params: ArenaRunParams | null = null
   private waves: ArenaWaveStep[] = []
   private currentWaveIdx = 0
+
   private totalTokens = 0
   private totalCostUsd = 0
+  private simulatedLatencyMs = 0
+  private qualityModifier = 0
   private agentCalls = 0
   private errorCount = 0
   private messageCount = 0
-  private startedWallMs = 0
+  private activeBudget = 6000
+  private modelOverrides: Record<string, string> = {}
+  private pendingDirectives: Array<{ text: string; stance?: string }> = []
+  private queuedChaos: Array<{ agentId: string; faultType: ChaosFaultType }> = []
+  private chaosCount = 0
+
   private pendingApproval: ArenaApprovalRequest | null = null
   private resumeCallback: (() => void) | null = null
 
@@ -510,6 +597,13 @@ export class PlaygroundMockEngine {
     this.listeners.add(cb)
     return () => {
       this.listeners.delete(cb)
+    }
+  }
+
+  onChaos(cb: (chaos: ArenaChaosEvent) => void): () => void {
+    this.chaosListeners.add(cb)
+    return () => {
+      this.chaosListeners.delete(cb)
     }
   }
 
@@ -524,26 +618,49 @@ export class PlaygroundMockEngine {
     this.currentWaveIdx = 0
     this.totalTokens = 0
     this.totalCostUsd = 0
+    this.simulatedLatencyMs = 0
+    this.qualityModifier = 0
     this.agentCalls = 0
     this.errorCount = 0
     this.messageCount = 0
-    this.startedWallMs = Date.now()
+    this.chaosCount = 0
+    this.queuedChaos = []
 
     this.params = deepClone(params)
+    this.activeBudget = this.params.tokenBudget
+    this.modelOverrides = { ...(params.modelOverrides ?? {}) }
+    this.pendingDirectives = deepClone(params.initialDirectives ?? [])
     this.waves = buildArenaWaves(this.params)
     this.runId = `arena_${Date.now().toString(36)}_${(hashStr(params.goal) & 0xffff).toString(16)}`
+
+    // If launched via 1-click 30s Live Chaos Demo, pre-queue a deterministic dramatic crash + steering!
+    if (params.autoChaosDemo && this.waves.length >= 2) {
+      const targetWaveAgent =
+        this.waves[Math.min(2, this.waves.length - 1)]?.agents[0]?.agent ??
+        this.params.members[0]
+      if (targetWaveAgent) {
+        this.queuedChaos.push({
+          agentId: targetWaveAgent.id,
+          faultType: 'crash_timeout',
+        })
+      }
+      this.pendingDirectives.push({
+        text: '在故障恢复后优先保证核心指标可验证且严格控制成本',
+        stance: '混沌韧性优先',
+      })
+    }
 
     this.emit('execution.started', null, null, {
       goal: this.params.goal,
       team_id: this.params.team.id,
       team_name: this.params.team.name,
       mode: this.params.mode,
-      token_budget: this.params.tokenBudget,
+      token_budget: this.activeBudget,
       member_ids: this.params.members.map((m) => m.id),
       source: 'mock-browser',
+      chaos_demo: Boolean(params.autoChaosDemo),
     })
 
-    // Mark downstream agents as waiting initially
     const firstWaveIds = new Set((this.waves[0]?.agents ?? []).map((a) => a.agent.id))
     for (const member of this.params.members) {
       if (!firstWaveIds.has(member.id)) {
@@ -553,8 +670,71 @@ export class PlaygroundMockEngine {
       }
     }
 
-    this.schedule(180, () => this.executeCurrentWave())
+    this.schedule(160, () => this.executeCurrentWave())
     return this.runId
+  }
+
+  injectChaos(agentId: string, faultType: ChaosFaultType): void {
+    if (!this.params || this.terminated) return
+
+    if (faultType === 'budget_cut') {
+      const prev = this.activeBudget
+      this.activeBudget = Math.max(1200, Math.round(this.activeBudget * 0.55))
+      this.chaosCount += 1
+      this.qualityModifier -= 3
+      const detail = `突发预算削减：上限由 ${prev} 降至 ${this.activeBudget} tokens（-45%），后续节点将压缩输出长度。`
+      const recoveryNote = '已启用精简上下文模式，在缩减后的预算内继续推进。'
+      this.emitChaos({
+        id: `chaos_${this.runId}_${this.chaosCount}`,
+        seq: this.seq + 1,
+        ts: Math.round((Date.now() / 1000) * 1000) / 1000,
+        agent_id: agentId,
+        fault_type: 'budget_cut',
+        detail,
+        recovered: true,
+        recovery_note: recoveryNote,
+      })
+      this.emit('agent.message', agentId, this.params.team.leader_id || agentId, {
+        kind: 'coordination',
+        summary: `[混沌注入] 预算削减 -45% -> ${this.activeBudget} tok`,
+        content: detail,
+        chaos_fault: 'budget_cut',
+      })
+      return
+    }
+
+    // Queue for immediate trigger on the next active/scheduled agent step
+    this.queuedChaos.push({ agentId, faultType })
+  }
+
+  hotSwapModel(agentId: string, modelId: string): void {
+    this.modelOverrides[agentId] = modelId
+    if (!this.params || this.terminated) return
+    const agent = this.params.members.find((m) => m.id === agentId)
+    const targetId = this.params.team.leader_id || agentId
+    this.emit('agent.message', agentId, targetId, {
+      kind: 'coordination',
+      summary: `[热切换模型] ${agent?.name ?? agentId} 已切换至 ${modelId}`,
+      content: `运行中动态模型热切换生效：后续推理与成本计算立即按 ${modelId} 参数执行。`,
+      model_override: modelId,
+    })
+  }
+
+  injectDirective(text: string, stance?: string): void {
+    const trimmed = text.trim()
+    if (!trimmed) return
+    this.pendingDirectives.push({ text: trimmed, stance })
+    if (!this.params || this.terminated) return
+    const leaderId = this.params.team.leader_id || this.params.members[0]?.id || null
+    const targetId =
+      this.params.members.find((m) => m.id !== leaderId)?.id ?? leaderId
+    if (leaderId && targetId) {
+      this.emit('agent.message', leaderId, targetId, {
+        kind: 'coordination',
+        summary: stance ? `[人工引导 · ${stance}] ${trimmed}` : `[人工引导] ${trimmed}`,
+        content: `已将用户实时转向指令写入共享上下文，下一拍 Agent 将立即采纳执行。`,
+      })
+    }
   }
 
   pause(): void {
@@ -585,7 +765,7 @@ export class PlaygroundMockEngine {
     this.emit('execution.failed', null, null, {
       reason: '用户主动终止 Arena 协作运行',
       terminated: true,
-      duration_ms: Math.max(120, Date.now() - this.startedWallMs),
+      duration_ms: Math.max(120, this.simulatedLatencyMs),
       total_tokens: this.totalTokens,
       estimated_cost_usd: Number(this.totalCostUsd.toFixed(6)),
       agent_calls: this.agentCalls,
@@ -628,12 +808,11 @@ export class PlaygroundMockEngine {
       decision: 'rejected',
     })
 
-    // Append user feedback into the final wave's output so user visibly sees re-evaluation
     const wave = this.waves[this.currentWaveIdx]
     if (wave && wave.agents.length > 0) {
       const target = wave.agents[wave.agents.length - 1]!
       target.output = `${target.output}\n[人工驳回重议补充] 已结合审批意见「${feedback}」补充边界控制与二次核查条款。`
-      this.schedule(220, () => this.runWaveAgents(wave))
+      this.schedule(200, () => this.runWaveAgents(wave))
     }
   }
 
@@ -646,17 +825,24 @@ export class PlaygroundMockEngine {
     this.resumeCallback = null
     this.params = null
     this.waves = []
+    this.queuedChaos = []
+    this.pendingDirectives = []
     this.seq = 0
   }
 
   dispose(): void {
     this.reset()
     this.listeners.clear()
+    this.chaosListeners.clear()
   }
 
   // -------------------------------------------------------------------------
   // Wave Execution Choreography
   // -------------------------------------------------------------------------
+
+  private getEffectiveModel(agent: CustomAgentProfile): string {
+    return this.modelOverrides[agent.id] || agent.model_id
+  }
 
   private executeCurrentWave(): void {
     if (this.terminated || this.paused || !this.params) return
@@ -690,24 +876,26 @@ export class PlaygroundMockEngine {
 
     const params = this.params
     const rng = createSeededRng(hashStr(`${params.goal}:${params.mode}:${this.currentWaveIdx}`))
+    const directive = this.pendingDirectives.shift() ?? null
 
-    // Phase 1: agent.started + agent.thinking for all agents in the wave (true parallel when >= 2)
+    // Phase 1: agent.started + agent.thinking
     for (const item of wave.agents) {
+      const activeModel = this.getEffectiveModel(item.agent)
       this.agentCalls += 1
       this.emit('agent.started', item.agent.id, null, {
         task: item.taskTitle,
         wave_label: wave.waveLabel,
-        input: `目标：${params.goal}\n阶段：${wave.waveLabel}\n指令：${item.agent.system_instructions}`,
-        model_id: item.agent.model_id,
+        input: `目标：${params.goal}\n阶段：${wave.waveLabel}${directive ? `\n人工实时指令：${directive.text}` : ''}\n指令：${item.agent.system_instructions}`,
+        model_id: activeModel,
       })
       this.emit('agent.thinking', item.agent.id, null, {
         task: item.taskTitle,
-        thought: `正在基于 ${item.agent.model_id}（T=${item.agent.temperature}）分析上下文并准备调用 ${item.toolName}...`,
+        thought: `基于 ${activeModel}（T=${item.agent.temperature} / 质疑度 ${item.agent.skepticism ?? 50}）分析上下文并准备调用 ${item.toolName}...`,
       })
     }
 
     // Phase 2: Tool started
-    this.schedule(320, () => {
+    this.schedule(300, () => {
       if (this.terminated || this.paused) return
       for (const item of wave.agents) {
         this.emit('agent.tool.started', item.agent.id, null, {
@@ -717,15 +905,156 @@ export class PlaygroundMockEngine {
         })
       }
 
-      // Phase 3: Tool completed + inter-agent communication message
-      this.schedule(380, () => {
+      // Phase 3: Chaos check + Tool completed + Inter-agent messages + agent.completed
+      this.schedule(360, () => {
         if (this.terminated || this.paused) return
         let budgetExceeded = false
+        let waveMaxLatency = 0
 
         for (const item of wave.agents) {
-          const pricing = modelPricingPer1M(item.agent.model_id)
-          const latencyMs = Math.round(item.baseLatencyMs * pricing.speedFactor * (0.9 + rng() * 0.2))
-          const tokens = Math.round(item.baseTokens * (0.92 + rng() * 0.16))
+          let activeModel = this.getEffectiveModel(item.agent)
+          let pricing = modelPricingPer1M(activeModel)
+          const skillFactor = 1 + Math.max(0, item.agent.skills.length - 1) * 0.04
+          const tempFactor = 1 + (item.agent.temperature - 0.3) * 0.12
+
+          let latencyMs = Math.round(
+            item.baseLatencyMs * pricing.speedFactor * (0.9 + rng() * 0.18)
+          )
+          let tokens = Math.round(item.baseTokens * skillFactor * tempFactor * (0.94 + rng() * 0.12))
+          // If budget was cut, compress token footprint
+          if (this.activeBudget < params.tokenBudget) {
+            tokens = Math.round(tokens * 0.78)
+          }
+
+          let outputText = item.output
+          if (directive) {
+            outputText = `${outputText}\n[已响应人工指令${directive.stance ? ` · ${directive.stance}` : ''}] ${directive.text}`
+            this.qualityModifier += 2
+          }
+
+          // Check if a queued chaos fault targets this agent (or first agent in wave)
+          const matchingChaosIdx = this.queuedChaos.findIndex(
+            (c) => c.agentId === item.agent.id || c.agentId === '*'
+          )
+          const fallbackChaosIdx =
+            matchingChaosIdx >= 0
+              ? matchingChaosIdx
+              : this.queuedChaos.length > 0 && item === wave.agents[0]
+                ? 0
+                : -1
+
+          if (fallbackChaosIdx >= 0) {
+            const fault = this.queuedChaos.splice(fallbackChaosIdx, 1)[0]!
+            this.chaosCount += 1
+
+            if (fault.faultType === 'crash_timeout') {
+              this.errorCount += 1
+              const failDetail = `注入混沌故障：${item.agent.name} 调用 ${item.toolName} 发生崩溃/超时`
+              this.emit('agent.failed', item.agent.id, null, {
+                error: failDetail,
+                chaos_fault: 'crash_timeout',
+                latency_ms: 360,
+              })
+
+              // Apply trait-coupled failure_handling recovery
+              const handling = item.agent.failure_handling
+              let recoveryNote = ''
+              let recoveryLatency = 420
+              if (handling === 'fallback') {
+                activeModel = 'mock-fast'
+                pricing = modelPricingPer1M(activeModel)
+                recoveryLatency = 280
+                recoveryNote = `触发 fallback 策略：自动降级切换至 mock-fast 并在 +${recoveryLatency}ms 后完成自愈。`
+                this.qualityModifier -= 2
+              } else if (handling === 'escalate') {
+                recoveryLatency = 520
+                recoveryNote = `触发 escalate 策略：上报 Leader 接管并重派，+${recoveryLatency}ms 后完成恢复。`
+                this.qualityModifier += 1
+              } else {
+                recoveryLatency = 410
+                recoveryNote = `触发 retry 策略：保留上游上下文并指数退避重试，+${recoveryLatency}ms 后恢复成功。`
+              }
+              latencyMs += recoveryLatency
+              this.agentCalls += 1
+
+              this.emitChaos({
+                id: `chaos_${this.runId}_${this.chaosCount}`,
+                seq: this.seq,
+                ts: Math.round((Date.now() / 1000) * 1000) / 1000,
+                agent_id: item.agent.id,
+                fault_type: 'crash_timeout',
+                detail: failDetail,
+                recovered: true,
+                recovery_note: recoveryNote,
+              })
+
+              this.emit('agent.started', item.agent.id, null, {
+                task: `[故障恢复重试] ${item.taskTitle}`,
+                model_id: activeModel,
+              })
+              outputText = `[崩溃自愈 · ${handling}] ${outputText}`
+            } else if (fault.faultType === 'hallucinate') {
+              const hasSkepticShield = params.members.some(
+                (m) =>
+                  m.role === 'critic' ||
+                  m.role === 'judge' ||
+                  (m.skepticism ?? 50) >= 65
+              )
+              const detail = `注入幻觉/矛盾：${item.agent.name} 输出未经核验的虚构指标（增长 340%）。`
+              const recoveryNote = hasSkepticShield
+                ? '团队强质疑防线（Critic / 高质疑度角色）实时拦截矛盾并纠正口径（质量回补 +10）。'
+                : '团队缺少高质疑度审校角色，幻觉直接拉低交付质量（-14 分）。'
+
+              this.qualityModifier += hasSkepticShield ? -4 : -14
+              this.emitChaos({
+                id: `chaos_${this.runId}_${this.chaosCount}`,
+                seq: this.seq + 1,
+                ts: Math.round((Date.now() / 1000) * 1000) / 1000,
+                agent_id: item.agent.id,
+                fault_type: 'hallucinate',
+                detail,
+                recovered: hasSkepticShield,
+                recovery_note: recoveryNote,
+              })
+
+              const shieldAgent =
+                params.members.find(
+                  (m) => m.id !== item.agent.id && (m.role === 'critic' || m.role === 'judge' || (m.skepticism ?? 50) >= 65)
+                ) ?? item.agent
+
+              this.messageCount += 1
+              this.emit('agent.message', shieldAgent.id, item.agent.id, {
+                kind: 'critique',
+                summary: hasSkepticShield
+                  ? `[幻觉拦截] ${shieldAgent.name} 纠正了 ${item.agent.name} 的矛盾指标`
+                  : `[幻觉告警] ${item.agent.name} 产出了未经核验的异常数据`,
+                content: recoveryNote,
+                chaos_fault: 'hallucinate',
+              })
+              outputText = hasSkepticShield
+                ? `[幻觉已纠正] ${outputText}`
+                : `[含未核验风险] ${outputText}`
+            } else if (fault.faultType === 'rate_limit') {
+              const detail = `注入 429 限流抖动：${item.agent.name} 触发 API 速率限制，进入退避等待（+650ms）。`
+              const recoveryNote = '退避窗口结束后重试成功，未丢失任务状态。'
+              latencyMs += 650
+              this.emit('agent.waiting', item.agent.id, null, {
+                reason: 'HTTP 429 速率限制退避等待 (+650ms)',
+              })
+              this.emitChaos({
+                id: `chaos_${this.runId}_${this.chaosCount}`,
+                seq: this.seq,
+                ts: Math.round((Date.now() / 1000) * 1000) / 1000,
+                agent_id: item.agent.id,
+                fault_type: 'rate_limit',
+                detail,
+                recovered: true,
+                recovery_note: recoveryNote,
+              })
+              outputText = `[429 退避恢复] ${outputText}`
+            }
+          }
+
           const cost =
             ((tokens * 0.45) / 1_000_000) * pricing.input +
             ((tokens * 0.55) / 1_000_000) * pricing.output
@@ -733,17 +1062,16 @@ export class PlaygroundMockEngine {
           this.emit('agent.tool.completed', item.agent.id, null, {
             tool_id: `tool_${this.seq}_${item.agent.id}`,
             tool_name: item.toolName,
-            duration_ms: Math.round(latencyMs * 0.55),
+            duration_ms: Math.round(latencyMs * 0.52),
             output: item.toolOutput,
             status: 'completed',
           })
 
-          // Check token budget overflow
-          if (this.totalTokens + tokens > params.tokenBudget) {
+          if (this.totalTokens + tokens > this.activeBudget) {
             budgetExceeded = true
             this.errorCount += 1
             this.emit('agent.failed', item.agent.id, null, {
-              error: `超出 Arena Token 预算上限（预计 ${this.totalTokens + tokens} > 上限 ${params.tokenBudget}）`,
+              error: `超出 Arena Token 预算上限（预计 ${this.totalTokens + tokens} > 上限 ${this.activeBudget}）`,
               tokens,
               latency_ms: latencyMs,
             })
@@ -752,29 +1080,36 @@ export class PlaygroundMockEngine {
 
           this.totalTokens += tokens
           this.totalCostUsd += cost
+          waveMaxLatency = Math.max(waveMaxLatency, latencyMs)
+          this.qualityModifier += Math.round(pricing.qualityBonus * 0.4)
 
           if (item.messageTo) {
             this.messageCount += 1
             this.emit('agent.message', item.agent.id, item.messageTo.targetId, {
               kind: item.messageTo.kind,
-              summary: item.messageTo.summary,
+              summary: directive
+                ? `${item.messageTo.summary}（已融合人工指令）`
+                : item.messageTo.summary,
               content: item.messageTo.content,
             })
           }
 
           this.emit('agent.completed', item.agent.id, null, {
             task: item.taskTitle,
-            output: item.output,
+            output: outputText,
             tokens,
             latency_ms: latencyMs,
             cost_usd: Number(cost.toFixed(6)),
+            model_id: activeModel,
           })
         }
 
+        this.simulatedLatencyMs += waveMaxLatency
+
         if (budgetExceeded) {
           this.emit('execution.failed', null, null, {
-            reason: `运行因超出 Token 预算（${params.tokenBudget}）而停止，可在顶部调高预算后重试。`,
-            duration_ms: Math.max(180, Date.now() - this.startedWallMs),
+            reason: `运行因超出 Token 预算（${this.activeBudget}）而停止，可在顶部调高预算或热切换轻量模型后重试。`,
+            duration_ms: Math.max(200, this.simulatedLatencyMs),
             total_tokens: this.totalTokens,
             estimated_cost_usd: Number(this.totalCostUsd.toFixed(6)),
             agent_calls: this.agentCalls,
@@ -785,7 +1120,7 @@ export class PlaygroundMockEngine {
         }
 
         this.currentWaveIdx += 1
-        this.schedule(320, () => this.executeCurrentWave())
+        this.schedule(300, () => this.executeCurrentWave())
       })
     })
   }
@@ -794,14 +1129,19 @@ export class PlaygroundMockEngine {
     if (!this.params) return
     const lastWave = this.waves[this.waves.length - 1]
     const finalAgent = lastWave?.agents[lastWave.agents.length - 1]
-    const qualityScore =
+    const baseQuality =
       this.params.mode === 'debate'
-        ? 95
+        ? 93
         : this.params.mode === 'competitive'
-          ? 93
+          ? 91
           : this.params.mode === 'hierarchical'
-            ? 92
-            : 91
+            ? 90
+            : 89
+
+    const qualityScore = Math.max(
+      55,
+      Math.min(99, baseQuality + this.qualityModifier)
+    )
 
     const outcome =
       finalAgent?.output ||
@@ -812,7 +1152,7 @@ export class PlaygroundMockEngine {
       team_id: this.params.team.id,
       team_name: this.params.team.name,
       mode: this.params.mode,
-      duration_ms: Math.max(300, Date.now() - this.startedWallMs),
+      duration_ms: Math.max(400, this.simulatedLatencyMs),
       total_tokens: this.totalTokens,
       estimated_cost_usd: Number(this.totalCostUsd.toFixed(6)),
       quality_score: qualityScore,
@@ -828,7 +1168,7 @@ export class PlaygroundMockEngine {
     this.resumeCallback = fn
     if (this.paused) return
     const speed = Math.max(0.5, Math.min(8, this.params?.speed ?? 2))
-    const delay = Math.max(60, Math.round(baseMs / speed))
+    const delay = Math.max(55, Math.round(baseMs / speed))
     const id = setTimeout(() => {
       this.timers = this.timers.filter((t) => t !== id)
       if (!this.paused && !this.terminated) {
@@ -866,6 +1206,262 @@ export class PlaygroundMockEngine {
       listener(event)
     }
   }
+
+  private emitChaos(chaos: ArenaChaosEvent): void {
+    for (const listener of this.chaosListeners) {
+      listener(chaos)
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic Fork & Replay Engine
+// ---------------------------------------------------------------------------
+
+export interface ForkReplayInput {
+  forkFromSeq: number
+  goal: string
+  team: AgentTeam
+  members: CustomAgentProfile[]
+  mode: TeamCollaborationMode
+  tokenBudget: number
+  baseline: {
+    runId: string
+    tokens: number
+    durationMs: number
+    costUsd: number
+    quality: number
+    faults: number
+    outcome: string
+  }
+  options?: {
+    modelOverride?: string
+    directive?: string
+    faultType?: ChaosFaultType | null
+  }
+}
+
+export function runDeterministicForkReplay(input: ForkReplayInput): {
+  comparison: ArenaForkComparison
+  forkEvents: AgentExecutionEvent[]
+  forkMessages: AgentMessageRecord[]
+  forkNodeStates: Record<string, AgentLiveNodeState>
+  forkOutcome: string
+} {
+  const opt = input.options ?? {}
+  const forkRunId = `fork_${Date.now().toString(36)}`
+  const waves = buildArenaWaves({
+    goal: input.goal,
+    team: input.team,
+    members: input.members,
+    mode: input.mode,
+    speed: 4,
+    requireApproval: false,
+    tokenBudget: input.tokenBudget,
+  })
+
+  const rng = createSeededRng(
+    hashStr(
+      `${input.goal}|${input.forkFromSeq}|${opt.modelOverride ?? 'none'}|${opt.directive ?? ''}|${opt.faultType ?? ''}`
+    )
+  )
+
+  const forkEvents: AgentExecutionEvent[] = []
+  const forkMessages: AgentMessageRecord[] = []
+  const forkNodeStates: Record<string, AgentLiveNodeState> = {}
+  let seq = 0
+  let simTs = Math.floor(Date.now() / 1000)
+
+  const pushEv = (
+    type: AgentExecutionEventType,
+    agentId: string | null,
+    targetId: string | null,
+    payload: Record<string, unknown>
+  ) => {
+    seq += 1
+    simTs += 0.2
+    forkEvents.push({
+      seq,
+      run_id: forkRunId,
+      ts: Number(simTs.toFixed(3)),
+      type,
+      agent_id: agentId,
+      target_agent_id: targetId,
+      payload,
+    })
+  }
+
+  for (const m of input.members) {
+    forkNodeStates[m.id] = {
+      agent_id: m.id,
+      status: 'idle',
+      current_task: '分叉重演待命',
+      input: '',
+      output: '',
+      tool_calls: [],
+      tokens: 0,
+      latency_ms: 0,
+      upstream_ids: [],
+      downstream_ids: [],
+    }
+  }
+
+  pushEv('execution.started', null, null, {
+    goal: input.goal,
+    fork_from_seq: input.forkFromSeq,
+    model_override: opt.modelOverride ?? 'default',
+    directive: opt.directive ?? '',
+    fault_type: opt.faultType ?? null,
+  })
+
+  let totalTokens = 0
+  let totalCostUsd = 0
+  let totalDurationMs = 0
+  let faultCount = 0
+  let qualityDelta = 0
+
+  waves.forEach((wave, waveIdx) => {
+    let waveMaxMs = 0
+    for (const item of wave.agents) {
+      const activeModel =
+        opt.modelOverride && opt.modelOverride !== 'default'
+          ? opt.modelOverride
+          : item.agent.model_id
+      const pricing = modelPricingPer1M(activeModel)
+      const isCostDirective = Boolean(opt.directive && /(成本|精简|预算|fast|省)/i.test(opt.directive))
+      const tokenFactor = isCostDirective ? 0.8 : 1.0
+      const tokens = Math.round(item.baseTokens * tokenFactor * (0.94 + rng() * 0.12))
+      let latencyMs = Math.round(item.baseLatencyMs * pricing.speedFactor * (0.92 + rng() * 0.15))
+
+      pushEv('agent.started', item.agent.id, null, {
+        task: item.taskTitle,
+        model_id: activeModel,
+      })
+      pushEv('agent.tool.started', item.agent.id, null, {
+        tool_name: item.toolName,
+      })
+
+      if (opt.faultType && waveIdx === 1 && item === wave.agents[0]) {
+        faultCount += 1
+        latencyMs += opt.faultType === 'rate_limit' ? 620 : 410
+        qualityDelta -= opt.faultType === 'hallucinate' ? 5 : 2
+        pushEv('agent.failed', item.agent.id, null, {
+          error: `分叉重演注入故障：${opt.faultType}`,
+        })
+      }
+
+      const cost =
+        ((tokens * 0.45) / 1_000_000) * pricing.input +
+        ((tokens * 0.55) / 1_000_000) * pricing.output
+      totalTokens += tokens
+      totalCostUsd += cost
+      waveMaxMs = Math.max(waveMaxMs, latencyMs)
+      qualityDelta += Math.round(pricing.qualityBonus * 0.55)
+
+      pushEv('agent.tool.completed', item.agent.id, null, {
+        tool_name: item.toolName,
+        duration_ms: Math.round(latencyMs * 0.5),
+        output: item.toolOutput,
+      })
+
+      const outText = opt.directive
+        ? `[分叉重演 · 采纳指令「${opt.directive}」] ${item.output}`
+        : `[分叉重演 · ${activeModel}] ${item.output}`
+
+      if (item.messageTo) {
+        pushEv('agent.message', item.agent.id, item.messageTo.targetId, {
+          kind: item.messageTo.kind,
+          summary: `[分叉] ${item.messageTo.summary}`,
+          content: item.messageTo.content,
+        })
+        forkMessages.push({
+          id: `fmsg_${forkRunId}_${seq}`,
+          seq,
+          ts: Number(simTs.toFixed(3)),
+          from_agent_id: item.agent.id,
+          to_agent_id: item.messageTo.targetId,
+          kind: item.messageTo.kind,
+          summary: `[分叉] ${item.messageTo.summary}`,
+          content: item.messageTo.content,
+        })
+      }
+
+      pushEv('agent.completed', item.agent.id, null, {
+        tokens,
+        latency_ms: latencyMs,
+        cost_usd: Number(cost.toFixed(6)),
+        output: outText,
+      })
+
+      const st = forkNodeStates[item.agent.id]!
+      st.status = 'completed'
+      st.current_task = item.taskTitle
+      st.output = outText
+      st.tokens += tokens
+      st.latency_ms += latencyMs
+      st.tool_calls.push({
+        id: `ft_${seq}`,
+        name: item.toolName,
+        status: 'completed',
+        duration_ms: Math.round(latencyMs * 0.5),
+        output: item.toolOutput,
+      })
+    }
+    totalDurationMs += waveMaxMs
+  })
+
+  if (opt.directive) qualityDelta += 3
+  const baseQual =
+    input.mode === 'debate' ? 93 : input.mode === 'competitive' ? 91 : 89
+  const forkQuality = Math.max(58, Math.min(99, baseQual + qualityDelta))
+  const forkOutcome =
+    waves[waves.length - 1]?.agents[0]?.output ??
+    `分叉重演完成（基于 Event #${input.forkFromSeq}）。`
+
+  pushEv('execution.completed', null, null, {
+    duration_ms: totalDurationMs,
+    total_tokens: totalTokens,
+    estimated_cost_usd: Number(totalCostUsd.toFixed(6)),
+    quality_score: forkQuality,
+    final_outcome: forkOutcome,
+  })
+
+  const dTokens = totalTokens - input.baseline.tokens
+  const dMs = totalDurationMs - input.baseline.durationMs
+  const dQual = forkQuality - input.baseline.quality
+  const parts: string[] = []
+  parts.push(`耗时 ${dMs <= 0 ? `${dMs}ms` : `+${dMs}ms`}`)
+  parts.push(`Token ${dTokens <= 0 ? dTokens : `+${dTokens}`}`)
+  parts.push(`质量 ${dQual >= 0 ? `+${dQual}` : dQual} 分`)
+
+  const labelParts: string[] = []
+  if (opt.modelOverride && opt.modelOverride !== 'default') {
+    labelParts.push(`模型=${opt.modelOverride}`)
+  }
+  if (opt.directive) labelParts.push(`指令「${opt.directive.slice(0, 12)}」`)
+  if (opt.faultType) labelParts.push(`故障=${opt.faultType}`)
+
+  const comparison: ArenaForkComparison = {
+    fork_from_seq: input.forkFromSeq,
+    fork_label: labelParts.length > 0 ? labelParts.join(' · ') : '同配置重演对比',
+    baseline_run_id: input.baseline.runId,
+    fork_run_id: forkRunId,
+    baseline_tokens: input.baseline.tokens,
+    fork_tokens: totalTokens,
+    baseline_duration_ms: input.baseline.durationMs,
+    fork_duration_ms: totalDurationMs,
+    baseline_cost_usd: Number(input.baseline.costUsd.toFixed(6)),
+    fork_cost_usd: Number(totalCostUsd.toFixed(6)),
+    baseline_quality: input.baseline.quality,
+    fork_quality: forkQuality,
+    baseline_faults: input.baseline.faults,
+    fork_faults: faultCount,
+    baseline_outcome: input.baseline.outcome,
+    fork_outcome: forkOutcome,
+    delta_summary: `自 Event #${input.forkFromSeq} 分叉后：${parts.join(' · ')}。`,
+  }
+
+  return { comparison, forkEvents, forkMessages, forkNodeStates, forkOutcome }
 }
 
 // ---------------------------------------------------------------------------
@@ -910,8 +1506,8 @@ const STRATEGY_PROFILES: Record<StrategyType, StrategyProfileConfig> = {
     parallelism: 3,
     callsMultiplier: 1.0,
     tokenMultiplier: 1.02,
-    baseQuality: 86,
-    baseErrorChance: 0.06,
+    baseQuality: 87,
+    baseErrorChance: 0.04,
     summary: (s, pct) =>
       pct >= 100
         ? `并行分治大幅压缩关键路径耗时，最快完成「${s}」交付。`
@@ -958,8 +1554,8 @@ const STRATEGY_PROFILES: Record<StrategyType, StrategyProfileConfig> = {
     parallelism: 2.2,
     callsMultiplier: 1.2,
     tokenMultiplier: 1.08,
-    baseQuality: 89,
-    baseErrorChance: 0.05,
+    baseQuality: 90,
+    baseErrorChance: 0.03,
     summary: (s, pct) =>
       pct >= 100
         ? `蜂群自主交接兼顾并发响应与灵活路由，在速度与质量间取得高性价比平衡。`
@@ -967,10 +1563,6 @@ const STRATEGY_PROFILES: Record<StrategyType, StrategyProfileConfig> = {
   },
 }
 
-/**
- * Runs each selected strategy deterministically, emitting authentic §7.1 `AgentExecutionEvent`s
- * and deriving every metric strictly from the emitted trace!
- */
 export function runStrategyBatch(params: StrategyBatchParams): {
   results: StrategyMetrics[]
   bestStrategy: StrategyType | null
@@ -1047,7 +1639,7 @@ export function runStrategyBatch(params: StrategyBatchParams): {
         const stepTokens = Math.round(
           (580 + rng() * 190) * profile.tokenMultiplier * (1 + (activeTemp - 0.3) * 0.14)
         )
-        const stepLatencyMs = Math.round((560 + rng() * 240) * pricing.speedFactor)
+        const stepLatencyMs = Math.round((540 + rng() * 220) * pricing.speedFactor)
         const stepCost =
           ((stepTokens * 0.45) / 1_000_000) * pricing.input +
           ((stepTokens * 0.55) / 1_000_000) * pricing.output
@@ -1065,7 +1657,6 @@ export function runStrategyBatch(params: StrategyBatchParams): {
           tool_name: pickPrimaryTool(agent),
         })
 
-        // Budget or deterministic error check
         const exceedsBudget = totalTokens + stepTokens > params.tokenBudget
         const tempPenalty = activeTemp > 0.75 ? 0.08 : 0
         const hitsError =
@@ -1117,7 +1708,6 @@ export function runStrategyBatch(params: StrategyBatchParams): {
         callIdx += 1
       }
 
-      // Parallel waves overlap; sequential waves stack fully
       criticalPathMs +=
         profile.parallelism > 1
           ? Math.round(waveMaxMs * (1 + (waveCalls - 1) * 0.12))
@@ -1184,7 +1774,6 @@ export function runStrategyBatch(params: StrategyBatchParams): {
     }
   })
 
-  // Determine recommended Best Strategy (weighted composite: completion + quality + speed + cost efficiency)
   let bestStrategy: StrategyType | null = null
   let bestComposite = -Infinity
   const maxTime = Math.max(1, ...results.map((r) => r.execution_time_ms))
@@ -1206,4 +1795,324 @@ export function runStrategyBatch(params: StrategyBatchParams): {
   }
 
   return { results, bestStrategy }
+}
+
+// ---------------------------------------------------------------------------
+// Concurrent Head-to-Head Live Strategy Race (Lane A vs Lane B)
+// ---------------------------------------------------------------------------
+
+export interface StrategyRaceRunnerInput {
+  goal: string
+  tokenBudget: number
+  modelOverride?: string
+  temperatureOverride?: number
+  laneA: { strategy: StrategyType; team: AgentTeam; members: CustomAgentProfile[] }
+  laneB: { strategy: StrategyType; team: AgentTeam; members: CustomAgentProfile[] }
+  onLaneUpdate: (lane: RaceLaneId, patch: Partial<RaceLaneLiveState>) => void
+}
+
+export async function runConcurrentStrategyRace(input: StrategyRaceRunnerInput): Promise<{
+  winner: RaceLaneId | 'tie'
+  winnerHeadline: string
+  causalDiff: RaceCausalFactor[]
+}> {
+  const batchA = runStrategyBatch({
+    goal: input.goal,
+    team: input.laneA.team,
+    members: input.laneA.members,
+    strategies: [input.laneA.strategy],
+    tokenBudget: input.tokenBudget,
+    modelOverride: input.modelOverride,
+    temperatureOverride: input.temperatureOverride,
+  })
+  const batchB = runStrategyBatch({
+    goal: input.goal,
+    team: input.laneB.team,
+    members: input.laneB.members,
+    strategies: [input.laneB.strategy],
+    tokenBudget: input.tokenBudget,
+    modelOverride: input.modelOverride,
+    temperatureOverride: input.temperatureOverride,
+  })
+
+  const metricA = batchA.results[0]!
+  const metricB = batchB.results[0]!
+
+  const replayLane = async (
+    lane: RaceLaneId,
+    metric: StrategyMetrics,
+    members: CustomAgentProfile[]
+  ) => {
+    const events = metric.events
+    const totalSteps = Math.max(1, events.length)
+    // Faster strategy ticks faster so user physically sees the faster lane finish first!
+    const totalVisualMs = Math.max(900, Math.min(2400, Math.round(metric.execution_time_ms * 0.65)))
+    const stepDelay = Math.max(35, Math.round(totalVisualMs / totalSteps))
+
+    const streamed: AgentExecutionEvent[] = []
+    let accTokens = 0
+    let accCost = 0
+    let accTime = 0
+    let accCalls = 0
+    let accErrors = 0
+
+    input.onLaneUpdate(lane, {
+      status: 'running',
+      progress_pct: 4,
+      current_step_label: '初始化赛道',
+      active_agent_name: members[0]?.name ?? 'Agent',
+      execution_time_ms: 0,
+      token_consumption: 0,
+      estimated_cost_usd: 0,
+      quality_score: 0,
+      agent_calls: 0,
+      error_count: 0,
+      events: [],
+      summary: '',
+    })
+
+    for (let i = 0; i < events.length; i++) {
+      await new Promise((resolve) => setTimeout(resolve, stepDelay))
+      const ev = events[i]!
+      streamed.push(ev)
+      const p = (ev.payload ?? {}) as Record<string, unknown>
+      const agName =
+        members.find((m) => m.id === ev.agent_id)?.name ??
+        (ev.agent_id || 'Orchestrator')
+
+      if (ev.type === 'agent.started') accCalls += 1
+      if (ev.type === 'agent.failed') accErrors += 1
+      if (ev.type === 'agent.completed') {
+        accTokens += typeof p.tokens === 'number' ? p.tokens : 0
+        accCost += typeof p.cost_usd === 'number' ? p.cost_usd : 0
+        accTime = Math.min(
+          metric.execution_time_ms,
+          accTime + Math.round((typeof p.latency_ms === 'number' ? p.latency_ms : 300) * 0.7)
+        )
+      }
+
+      const pct = Math.min(98, Math.round(((i + 1) / totalSteps) * 100))
+      const stepLabel =
+        ev.type === 'agent.tool.started'
+          ? `调用 ${String(p.tool_name ?? 'tool')}`
+          : ev.type === 'agent.message'
+            ? 'Agent 移交通信'
+            : ev.type === 'agent.completed'
+              ? '节点完成'
+              : ev.type === 'agent.failed'
+                ? '异常触发'
+                : '推理推进'
+
+      input.onLaneUpdate(lane, {
+        progress_pct: pct,
+        active_agent_name: agName,
+        current_step_label: stepLabel,
+        execution_time_ms: accTime,
+        token_consumption: accTokens,
+        estimated_cost_usd: Number(accCost.toFixed(6)),
+        quality_score: Math.round((metric.quality_score * pct) / 100),
+        agent_calls: accCalls,
+        error_count: accErrors,
+        events: [...streamed],
+      })
+    }
+
+    input.onLaneUpdate(lane, {
+      status: metric.status === 'completed' ? 'completed' : 'failed',
+      progress_pct: 100,
+      current_step_label: metric.status === 'completed' ? '冲线完成' : '受限结束',
+      execution_time_ms: metric.execution_time_ms,
+      token_consumption: metric.token_consumption,
+      estimated_cost_usd: metric.estimated_cost_usd,
+      quality_score: metric.quality_score,
+      agent_calls: metric.agent_calls,
+      error_count: accErrors,
+      events: [...streamed],
+      summary: metric.summary,
+    })
+  }
+
+  // True concurrent head-to-head execution!
+  await Promise.all([
+    replayLane('A', metricA, input.laneA.members),
+    replayLane('B', metricB, input.laneB.members),
+  ])
+
+  const maxTime = Math.max(1, metricA.execution_time_ms, metricB.execution_time_ms)
+  const maxTok = Math.max(1, metricA.token_consumption, metricB.token_consumption)
+  const scoreLane = (m: StrategyMetrics) =>
+    m.task_completion_pct * 0.32 +
+    m.quality_score * 0.38 +
+    (100 - (m.execution_time_ms / maxTime) * 60) * 0.2 +
+    (100 - (m.token_consumption / maxTok) * 55) * 0.1 -
+    m.error_rate_pct * 0.4
+
+  const scoreA = scoreLane(metricA)
+  const scoreB = scoreLane(metricB)
+  const winner: RaceLaneId | 'tie' =
+    Math.abs(scoreA - scoreB) < 0.8 ? 'tie' : scoreA > scoreB ? 'A' : 'B'
+
+  const winM = winner === 'B' ? metricB : metricA
+  const loseM = winner === 'B' ? metricA : metricB
+  const timeDeltaMs = loseM.execution_time_ms - winM.execution_time_ms
+  const qualDelta = winM.quality_score - loseM.quality_score
+  const tokDelta = loseM.token_consumption - winM.token_consumption
+
+  const winnerHeadline =
+    winner === 'tie'
+      ? `赛道 A（${metricA.label}）与赛道 B（${metricB.label}）综合表现难分伯仲。`
+      : `赛道 ${winner}（${winM.label}）胜出：${timeDeltaMs > 0 ? `快 ${timeDeltaMs}ms` : `质量领先 ${qualDelta >= 0 ? `+${qualDelta}` : qualDelta} 分`}，综合得分 ${Math.max(scoreA, scoreB).toFixed(1)} vs ${Math.min(scoreA, scoreB).toFixed(1)}。`
+
+  const causalDiff: RaceCausalFactor[] = [
+    {
+      factor: '关键路径耗时与并行度',
+      winner_value: `${winM.execution_time_ms} ms`,
+      loser_value: `${loseM.execution_time_ms} ms`,
+      impact:
+        timeDeltaMs > 0
+          ? `胜出方并行波次压缩延迟 ${timeDeltaMs}ms（快 ${Math.round((timeDeltaMs / Math.max(1, loseM.execution_time_ms)) * 100)}%）`
+          : `胜出方多投入 ${Math.abs(timeDeltaMs)}ms 换取更高推理深度`,
+    },
+    {
+      factor: '综合质量与审校深度',
+      winner_value: `${winM.quality_score} / 100`,
+      loser_value: `${loseM.quality_score} / 100`,
+      impact:
+        qualDelta >= 0
+          ? `胜出方质量高出 +${qualDelta} 分，验证与结论一致性更稳健`
+          : `胜出方以更低成本/耗时弥补 ${Math.abs(qualDelta)} 分质量差`,
+    },
+    {
+      factor: 'Token 消耗与估算成本',
+      winner_value: `${winM.token_consumption.toLocaleString()} tok ($${winM.estimated_cost_usd.toFixed(4)})`,
+      loser_value: `${loseM.token_consumption.toLocaleString()} tok ($${loseM.estimated_cost_usd.toFixed(4)})`,
+      impact:
+        tokDelta >= 0
+          ? `胜出方节省 ${tokDelta.toLocaleString()} tokens，单位预算产出更高`
+          : `胜出方多消耗 ${Math.abs(tokDelta).toLocaleString()} tokens 用于额外协作/审校轮次`,
+    },
+    {
+      factor: '调度调用数与错误率',
+      winner_value: `${winM.agent_calls} 次 · 错误 ${winM.error_rate_pct}%`,
+      loser_value: `${loseM.agent_calls} 次 · 错误 ${loseM.error_rate_pct}%`,
+      impact:
+        winM.error_rate_pct <= loseM.error_rate_pct
+          ? '胜出方执行稳定性更优，无额外失败重试损耗'
+          : '双方均保持在可控异常率范围内完成交付',
+    },
+  ]
+
+  return { winner, winnerHeadline, causalDiff }
+}
+
+// ---------------------------------------------------------------------------
+// Workshop 1-Click Single-Agent Sandbox Test
+// ---------------------------------------------------------------------------
+
+export async function runWorkshopSandbox(
+  draft: Omit<CustomAgentProfile, 'id' | 'created_at' | 'is_official'>,
+  injectChaos = false
+): Promise<WorkshopSandboxResult> {
+  const runId = `sbx_${Date.now().toString(36)}`
+  const toolName = pickPrimaryTool(draft)
+  const pricing = modelPricingPer1M(draft.model_id)
+  const skep = draft.skepticism ?? 50
+  const events: AgentExecutionEvent[] = []
+  let seq = 0
+  const nowSec = () => Math.round((Date.now() / 1000) * 1000) / 1000
+
+  const emit = (type: AgentExecutionEventType, payload: Record<string, unknown>) => {
+    seq += 1
+    events.push({
+      seq,
+      run_id: runId,
+      ts: nowSec(),
+      type,
+      agent_id: draft.handle || draft.name,
+      target_agent_id: null,
+      payload,
+    })
+  }
+
+  emit('execution.started', { mode: 'workshop-sandbox', chaos: injectChaos })
+  emit('agent.started', { model_id: draft.model_id, skepticism: skep })
+  emit('agent.thinking', { temperature: draft.temperature, style: draft.response_style })
+  emit('agent.tool.started', { tool_name: toolName })
+
+  await new Promise((resolve) => setTimeout(resolve, 260))
+
+  let chaosSurvived = true
+  let resilienceNote = '常规沙盒测试通过，工具调用与输出口径稳定。'
+  let latencyMs = Math.round(420 * pricing.speedFactor)
+
+  if (injectChaos) {
+    emit('agent.failed', {
+      error: `沙盒注入故障：${toolName} 发生模拟崩溃/超时`,
+      chaos_fault: 'crash_timeout',
+    })
+    await new Promise((resolve) => setTimeout(resolve, 240))
+
+    if (draft.failure_handling === 'retry') {
+      latencyMs += 360
+      chaosSurvived = true
+      resilienceNote = '容错策略 retry 生效：自动重试后成功恢复，保持原模型输出质量。'
+      emit('agent.started', { retry: true, model_id: draft.model_id })
+    } else if (draft.failure_handling === 'fallback') {
+      latencyMs += 240
+      chaosSurvived = true
+      resilienceNote = '容错策略 fallback 生效：平滑降级至轻量模型兜底并存活完成。'
+      emit('agent.started', { fallback: true, model_id: 'mock-fast' })
+    } else {
+      latencyMs += 480
+      chaosSurvived = skep >= 50 || draft.skills.length >= 2
+      resilienceNote = chaosSurvived
+        ? '容错策略 escalate 生效：向 Leader 上报异常并在协助下恢复存活。'
+        : '容错策略 escalate 未配置备用技能，建议切换为 retry 或 fallback 以提升自愈率。'
+    }
+  }
+
+  emit('agent.tool.completed', {
+    tool_name: toolName,
+    duration_ms: Math.round(latencyMs * 0.5),
+    status: 'completed',
+  })
+
+  const tokens = Math.round(
+    (460 + draft.skills.length * 45) * (1 + (draft.temperature - 0.3) * 0.15)
+  )
+  const costUsd = Number(
+    (
+      ((tokens * 0.45) / 1_000_000) * pricing.input +
+      ((tokens * 0.55) / 1_000_000) * pricing.output
+    ).toFixed(6)
+  )
+
+  const tonePrefix =
+    skep >= 75
+      ? `[强质疑 · ${draft.response_style}] 慢着——当前方案存在两项未经验证的成本与边界假设：`
+      : skep >= 45
+        ? `[平衡审慎 · ${draft.response_style}] 基于 ${toolName} 返回结果，建议优先验证以下关键假设：`
+        : `[高效推进 · ${draft.response_style}] 已通过 ${toolName} 快速产出可执行交付路径：`
+
+  const sampleMessage = `${tonePrefix} 围绕「${draft.description || draft.role}」完成结构化推演（模型 ${draft.model_id} · T=${draft.temperature.toFixed(2)}），${injectChaos ? '并在崩溃压测中完成容错验证。' : '输出符合团队协作规范。'}`
+
+  emit('agent.completed', {
+    tokens,
+    latency_ms: latencyMs,
+    cost_usd: costUsd,
+    output: sampleMessage,
+  })
+  emit('execution.completed', { chaos_survived: chaosSurvived })
+
+  return {
+    running: false,
+    events,
+    sample_message: sampleMessage,
+    tool_used: toolName,
+    tokens,
+    latency_ms: latencyMs,
+    estimated_cost_usd: costUsd,
+    chaos_survived: chaosSurvived,
+    resilience_note: resilienceNote,
+  }
 }

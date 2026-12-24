@@ -6,6 +6,8 @@ import {
   Search,
   Sun,
   Moon,
+  Volume2,
+  VolumeX,
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-vue-next'
@@ -133,6 +135,21 @@ const isDark = computed(() => pStore.theme === 'dark')
         <Sun v-if="isDark" :size="14" />
         <Moon v-else :size="14" />
         <span>{{ isDark ? '深色' : '浅色' }}</span>
+      </button>
+
+      <button
+        type="button"
+        class="header-action sound-toggle"
+        :class="{ 'is-active': pStore.soundEnabled }"
+        data-testid="sound-toggle-btn"
+        title="交互提示音（默认静音）"
+        :aria-label="pStore.soundEnabled ? '关闭交互提示音' : '开启交互提示音'"
+        :aria-pressed="pStore.soundEnabled"
+        @click="pStore.toggleSound()"
+      >
+        <Volume2 v-if="pStore.soundEnabled" :size="14" />
+        <VolumeX v-else :size="14" />
+        <span class="sound-label">{{ pStore.soundEnabled ? '音效' : '静音' }}</span>
       </button>
 
       <button
@@ -369,8 +386,16 @@ const isDark = computed(() => pStore.theme === 'dark')
     display: none;
   }
 
+  .sound-label {
+    display: none;
+  }
+
+  .sound-toggle {
+    padding: 0 7px;
+  }
+
   .cmd-placeholder {
-    max-width: 112px;
+    max-width: 102px;
     overflow: hidden;
     text-overflow: ellipsis;
   }
