@@ -27,6 +27,7 @@ import {
 import { STRATEGY_META_LIST } from '@/engine'
 import PanelHeader from '@/components/ui/PanelHeader.vue'
 import LabButton from '@/components/ui/LabButton.vue'
+import RaceTradeoffPanel from './RaceTradeoffPanel.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 
 const pStore = usePlaygroundStore()
@@ -386,6 +387,9 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
+
+      <!-- Dual-Lane Tradeoff Directive, 50% Mid-Race Crisis & 3-Dimension Comparison -->
+      <RaceTradeoffPanel />
 
       <!-- Winner Callout Banner -->
       <div

@@ -6,18 +6,33 @@ import type {
   AgentTeam,
   ArenaApprovalRequest,
   ArenaChaosEvent,
+  ArenaDecisionRecord,
   ArenaForkComparison,
+  ArenaResourceBudget,
   ChaosFaultType,
   CustomAgentProfile,
   RaceCausalFactor,
+  RaceCrisisEvent,
   RaceLaneId,
   RaceLaneLiveState,
+  RaceTradeoffChoice,
   StrategyMetrics,
   StrategyType,
   TeamCollaborationMode,
+  TelegraphedCrisis,
   WorkshopSandboxResult,
 } from '@/contracts'
 import { deepClone } from './clone'
+import {
+  applyCrisisActionDecision,
+  applyRaceTradeoffToMetrics,
+  buildDualTelegraphedCrises,
+  buildRaceCrisisResolution,
+  computeCrisisHitPenalty,
+  createInitialResourceBudget,
+  createMidRaceCrisis,
+  matchDirectInterventionToCrisis,
+} from './crisisDirector'
 import { STRATEGY_META_LIST } from './playgroundData'
 
 // ---------------------------------------------------------------------------
@@ -106,6 +121,22 @@ export interface ArenaRunParams {
   modelOverrides?: Record<string, string>
   initialDirectives?: Array<{ text: string; stance?: string }>
   autoChaosDemo?: boolean
+  missionId?: string | null
+  crisisPressure?: boolean
+}
+
+export interface ArenaCheckpointSnapshot {
+  waveIdx: number
+  seq: number
+  totalTokens: number
+  totalCostUsd: number
+  simulatedLatencyMs: number
+  qualityModifier: number
+  agentCalls: number
+  errorCount: number
+  messageCount: number
+  modelOverrides: Record<string, string>
+  completedAgentIds: string[]
 }
 
 interface ArenaWaveStep {
@@ -567,10 +598,20 @@ function buildArenaWaves(params: ArenaRunParams): ArenaWaveStep[] {
 export class PlaygroundMockEngine {
   private listeners = new Set<(event: AgentExecutionEvent) => void>()
   private chaosListeners = new Set<(chaos: ArenaChaosEvent) => void>()
+  private crisisListeners = new Set<
+    (payload: {
+      crises: TelegraphedCrisis[]
+      awaiting: boolean
+      budget: ArenaResourceBudget
+    }) => void
+  >()
+  private decisionListeners = new Set<(record: ArenaDecisionRecord) => void>()
+  private rollbackListeners = new Set<(snapshot: ArenaCheckpointSnapshot) => void>()
   private timers: Array<ReturnType<typeof setTimeout>> = []
   private paused = false
   private terminated = false
   private awaitingApproval = false
+  private awaitingCrisis = false
   private runId = ''
   private seq = 0
   private params: ArenaRunParams | null = null
@@ -589,6 +630,11 @@ export class PlaygroundMockEngine {
   private pendingDirectives: Array<{ text: string; stance?: string }> = []
   private queuedChaos: Array<{ agentId: string; faultType: ChaosFaultType }> = []
   private chaosCount = 0
+  private telegraphedCrises: TelegraphedCrisis[] = []
+  private crisisTriggeredWaves = new Set<number>()
+  private resourceBudget: ArenaResourceBudget = createInitialResourceBudget()
+  private checkpointSnapshot: ArenaCheckpointSnapshot | null = null
+  private completedAgentIds = new Set<string>()
 
   private pendingApproval: ArenaApprovalRequest | null = null
   private resumeCallback: (() => void) | null = null
@@ -607,11 +653,39 @@ export class PlaygroundMockEngine {
     }
   }
 
+  onCrisisChange(
+    cb: (payload: {
+      crises: TelegraphedCrisis[]
+      awaiting: boolean
+      budget: ArenaResourceBudget
+    }) => void
+  ): () => void {
+    this.crisisListeners.add(cb)
+    return () => {
+      this.crisisListeners.delete(cb)
+    }
+  }
+
+  onDecision(cb: (record: ArenaDecisionRecord) => void): () => void {
+    this.decisionListeners.add(cb)
+    return () => {
+      this.decisionListeners.delete(cb)
+    }
+  }
+
+  onRollback(cb: (snapshot: ArenaCheckpointSnapshot) => void): () => void {
+    this.rollbackListeners.add(cb)
+    return () => {
+      this.rollbackListeners.delete(cb)
+    }
+  }
+
   startArena(params: ArenaRunParams): string {
     this.clearTimers()
     this.paused = false
     this.terminated = false
     this.awaitingApproval = false
+    this.awaitingCrisis = false
     this.pendingApproval = null
     this.resumeCallback = null
     this.seq = 0
@@ -625,8 +699,19 @@ export class PlaygroundMockEngine {
     this.messageCount = 0
     this.chaosCount = 0
     this.queuedChaos = []
+    this.telegraphedCrises = []
+    this.crisisTriggeredWaves.clear()
+    this.checkpointSnapshot = null
+    this.completedAgentIds.clear()
 
     this.params = deepClone(params)
+    this.resourceBudget = createInitialResourceBudget({
+      missionId: this.params.missionId,
+      mode: this.params.mode,
+      autoChaosDemo: this.params.autoChaosDemo,
+      tokenBudget: this.params.tokenBudget,
+    })
+    this.emitCrisisState()
     this.activeBudget = this.params.tokenBudget
     this.modelOverrides = { ...(params.modelOverrides ?? {}) }
     this.pendingDirectives = deepClone(params.initialDirectives ?? [])
@@ -710,6 +795,16 @@ export class PlaygroundMockEngine {
   hotSwapModel(agentId: string, modelId: string): void {
     this.modelOverrides[agentId] = modelId
     if (!this.params || this.terminated) return
+    if (this.awaitingCrisis) {
+      const matched = matchDirectInterventionToCrisis(this.telegraphedCrises, 'hotswap', {
+        agentId,
+        modelId,
+      })
+      if (matched) {
+        const res = this.resolveCrisisAction(matched.crisisId, matched.actionId)
+        if (res.ok) return
+      }
+    }
     const agent = this.params.members.find((m) => m.id === agentId)
     const targetId = this.params.team.leader_id || agentId
     this.emit('agent.message', agentId, targetId, {
@@ -725,6 +820,13 @@ export class PlaygroundMockEngine {
     if (!trimmed) return
     this.pendingDirectives.push({ text: trimmed, stance })
     if (!this.params || this.terminated) return
+    if (this.awaitingCrisis) {
+      const matched = matchDirectInterventionToCrisis(this.telegraphedCrises, 'directive', {})
+      if (matched) {
+        const res = this.resolveCrisisAction(matched.crisisId, matched.actionId)
+        if (res.ok) return
+      }
+    }
     const leaderId = this.params.team.leader_id || this.params.members[0]?.id || null
     const targetId =
       this.params.members.find((m) => m.id !== leaderId)?.id ?? leaderId
@@ -735,6 +837,164 @@ export class PlaygroundMockEngine {
         content: `已将用户实时转向指令写入共享上下文，下一拍 Agent 将立即采纳执行。`,
       })
     }
+  }
+
+  resolveCrisisAction(crisisId: string, actionId: string): { ok: boolean; error?: string } {
+    if (!this.params || this.terminated) {
+      return { ok: false, error: '当前没有活动运行会话。' }
+    }
+    const idx = this.telegraphedCrises.findIndex((c) => c.id === crisisId)
+    if (idx < 0) return { ok: false, error: '未找到对应预警危机。' }
+
+    const res = applyCrisisActionDecision({
+      crisis: this.telegraphedCrises[idx]!,
+      actionId,
+      budget: this.resourceBudget,
+      seq: this.seq + 1,
+    })
+    if (!res.ok) return { ok: false, error: res.error }
+
+    this.resourceBudget = res.updatedBudget
+    this.telegraphedCrises[idx] = res.updatedCrisis
+
+    const fx = res.sideEffects
+    if (fx.modelOverride) {
+      this.modelOverrides[fx.modelOverride.agentId] = fx.modelOverride.modelId
+    }
+    if (fx.directive) {
+      this.pendingDirectives.push(fx.directive)
+    }
+    if (fx.saveCheckpoint) {
+      this.saveCheckpoint(false)
+    }
+    this.qualityModifier += fx.qualityDelta
+    this.simulatedLatencyMs = Math.max(0, this.simulatedLatencyMs + fx.latencyDeltaMs)
+    this.totalCostUsd = Math.max(0, Number((this.totalCostUsd + fx.costDeltaUsd).toFixed(6)))
+
+    const leaderId = this.params.team.leader_id || res.updatedCrisis.agent_id
+    this.messageCount += 1
+    this.emit('agent.message', res.updatedCrisis.agent_id, leaderId, {
+      kind: 'coordination',
+      summary: `[危机裁决] ${res.updatedCrisis.chosen_action_label ?? res.updatedCrisis.title}`,
+      content: res.updatedCrisis.resolution_note ?? '',
+      crisis_id: res.updatedCrisis.id,
+      status: res.updatedCrisis.status,
+    })
+
+    if (res.decision) {
+      this.emitDecision(res.decision)
+    }
+    this.emitCrisisState()
+
+    const allHandled = this.telegraphedCrises.every((c) => c.status !== 'telegraphed')
+    if (this.awaitingCrisis && allHandled) {
+      this.schedule(240, () => this.continuePastCrises())
+    }
+    return { ok: true }
+  }
+
+  continuePastCrises(): void {
+    if (!this.awaitingCrisis || this.terminated || !this.params) return
+    this.clearTimers()
+    this.awaitingCrisis = false
+    this.emitCrisisState()
+    this.executeCurrentWave()
+  }
+
+  saveCheckpoint(recordDecision = true): boolean {
+    if (!this.params) return false
+    const snap: ArenaCheckpointSnapshot = {
+      waveIdx: this.currentWaveIdx,
+      seq: this.seq,
+      totalTokens: this.totalTokens,
+      totalCostUsd: Number(this.totalCostUsd.toFixed(6)),
+      simulatedLatencyMs: this.simulatedLatencyMs,
+      qualityModifier: this.qualityModifier,
+      agentCalls: this.agentCalls,
+      errorCount: this.errorCount,
+      messageCount: this.messageCount,
+      modelOverrides: { ...this.modelOverrides },
+      completedAgentIds: [...this.completedAgentIds],
+    }
+    this.checkpointSnapshot = snap
+    this.resourceBudget = {
+      ...this.resourceBudget,
+      checkpoint_saved_wave: snap.waveIdx,
+      checkpoint_saved_seq: snap.seq,
+    }
+    const leaderId = this.params.team.leader_id || this.params.members[0]?.id || 'coordinator'
+    this.emit('agent.message', leaderId, leaderId, {
+      kind: 'coordination',
+      summary: `[检查点存档] 已固化第 ${snap.waveIdx + 1} 波前状态（帧 #${snap.seq}）`,
+      content: `已保存上游 ${snap.completedAgentIds.length} 个已完成节点与累计指标，故障后可一键回滚免返工。`,
+    })
+    if (recordDecision) {
+      this.emitDecision({
+        id: `dec_ckpt_${this.seq}`,
+        seq: this.seq,
+        ts: Math.round((Date.now() / 1000) * 1000) / 1000,
+        agent_id: leaderId,
+        action_kind: 'save_checkpoint',
+        label: `保存检查点（Wave ${snap.waveIdx + 1} / #${snap.seq}）`,
+        concept_tag: 'Checkpoint 断点保护',
+        outcome_text: '已固化上游已完成成果，后续故障可一键回滚免重跑上游。',
+        quality_delta: 0,
+        latency_delta_ms: 0,
+        cost_delta_usd: 0,
+      })
+    }
+    this.emitCrisisState()
+    return true
+  }
+
+  rollbackToCheckpoint(): boolean {
+    if (!this.params || !this.checkpointSnapshot) return false
+    const snap = deepClone(this.checkpointSnapshot)
+    this.clearTimers()
+    this.terminated = false
+    this.awaitingApproval = false
+    this.awaitingCrisis = false
+    this.pendingApproval = null
+    this.paused = true
+    this.resumeCallback = null
+
+    this.currentWaveIdx = snap.waveIdx
+    this.totalTokens = snap.totalTokens
+    this.totalCostUsd = snap.totalCostUsd
+    this.simulatedLatencyMs = snap.simulatedLatencyMs
+    this.qualityModifier = snap.qualityModifier
+    this.agentCalls = snap.agentCalls
+    this.errorCount = snap.errorCount
+    this.messageCount = snap.messageCount
+    this.modelOverrides = { ...snap.modelOverrides }
+    this.completedAgentIds = new Set(snap.completedAgentIds)
+    this.resourceBudget = {
+      ...this.resourceBudget,
+      rollback_count: this.resourceBudget.rollback_count + 1,
+    }
+
+    const leaderId = this.params.team.leader_id || this.params.members[0]?.id || 'coordinator'
+    this.emit('agent.message', leaderId, leaderId, {
+      kind: 'coordination',
+      summary: `[检查点回滚] 已回到 Wave ${snap.waveIdx + 1}（帧 #${snap.seq}），上游免返工`,
+      content: `已恢复上游 ${snap.completedAgentIds.length} 个已完成节点并暂停，请调整模型或指令后点击继续。`,
+    })
+    this.emitRollback(snap)
+    this.emitDecision({
+      id: `dec_rb_${this.seq}`,
+      seq: this.seq,
+      ts: Math.round((Date.now() / 1000) * 1000) / 1000,
+      agent_id: leaderId,
+      action_kind: 'rollback_wave',
+      label: `回滚至检查点（Wave ${snap.waveIdx + 1}）`,
+      concept_tag: '检查点回滚免返工',
+      outcome_text: `跳过已完成的 ${snap.completedAgentIds.length} 个上游节点，保留累计成果并等待调优续跑。`,
+      quality_delta: 0,
+      latency_delta_ms: -420,
+      cost_delta_usd: -0.001,
+    })
+    this.emitCrisisState()
+    return true
   }
 
   pause(): void {
@@ -760,8 +1020,10 @@ export class PlaygroundMockEngine {
     this.terminated = true
     this.paused = false
     this.awaitingApproval = false
+    this.awaitingCrisis = false
     this.clearTimers()
     this.resumeCallback = null
+    this.emitCrisisState()
     this.emit('execution.failed', null, null, {
       reason: '用户主动终止 Arena 协作运行',
       terminated: true,
@@ -788,6 +1050,20 @@ export class PlaygroundMockEngine {
       approval: apr,
       decision: 'approved',
     })
+    this.emitDecision({
+      id: `dec_apr_${this.seq}`,
+      seq: this.seq,
+      ts: Math.round((Date.now() / 1000) * 1000) / 1000,
+      agent_id: apr.agent_id,
+      action_kind: 'approval_approve',
+      label: '快速批准放行',
+      concept_tag: '审批门控 · 速度优先',
+      outcome_text: '免除二次复核延迟，直接进入终审交付阶段。',
+      quality_delta: 0,
+      latency_delta_ms: 0,
+      cost_delta_usd: 0,
+      sacrificed_note: '跳过二次边界复核，放弃 +6 分质检增益',
+    })
 
     this.schedule(180, () => this.runWaveAgents(this.waves[this.currentWaveIdx]!))
   }
@@ -803,9 +1079,30 @@ export class PlaygroundMockEngine {
     this.pendingApproval = null
     this.awaitingApproval = false
 
+    this.qualityModifier += 6
+    this.simulatedLatencyMs += 460
+    this.totalCostUsd = Number((this.totalCostUsd + 0.0008).toFixed(6))
+
     this.emit('approval.completed', apr.agent_id, null, {
       approval: apr,
       decision: 'rejected',
+      quality_delta: 6,
+      latency_delta_ms: 460,
+      cost_delta_usd: 0.0008,
+    })
+    this.emitDecision({
+      id: `dec_rej_${this.seq}`,
+      seq: this.seq,
+      ts: Math.round((Date.now() / 1000) * 1000) / 1000,
+      agent_id: apr.agent_id,
+      action_kind: 'approval_reject',
+      label: '驳回重议 · 深度复核',
+      concept_tag: '人工审批闭环',
+      outcome_text: `补充风险边界条款，质量 +6 分（代价 +460ms / +$0.0008）。`,
+      quality_delta: 6,
+      latency_delta_ms: 460,
+      cost_delta_usd: 0.0008,
+      sacrificed_note: '投入 +460ms 复核耗时与 $0.0008 成本',
     })
 
     const wave = this.waves[this.currentWaveIdx]
@@ -821,19 +1118,29 @@ export class PlaygroundMockEngine {
     this.paused = false
     this.terminated = false
     this.awaitingApproval = false
+    this.awaitingCrisis = false
     this.pendingApproval = null
     this.resumeCallback = null
     this.params = null
     this.waves = []
     this.queuedChaos = []
     this.pendingDirectives = []
+    this.telegraphedCrises = []
+    this.crisisTriggeredWaves.clear()
+    this.checkpointSnapshot = null
+    this.completedAgentIds.clear()
+    this.resourceBudget = createInitialResourceBudget()
     this.seq = 0
+    this.emitCrisisState()
   }
 
   dispose(): void {
     this.reset()
     this.listeners.clear()
     this.chaosListeners.clear()
+    this.crisisListeners.clear()
+    this.decisionListeners.clear()
+    this.rollbackListeners.clear()
   }
 
   // -------------------------------------------------------------------------
@@ -845,13 +1152,53 @@ export class PlaygroundMockEngine {
   }
 
   private executeCurrentWave(): void {
-    if (this.terminated || this.paused || !this.params) return
+    if (this.terminated || this.paused || this.awaitingCrisis || !this.params) return
     if (this.currentWaveIdx >= this.waves.length) {
       this.completeArenaRun()
       return
     }
 
     const wave = this.waves[this.currentWaveIdx]!
+
+    // Telegraph dual-front crisis right before Wave 1 so players face real scarce-resource tradeoffs
+    const shouldTelegraph =
+      this.params.crisisPressure !== false &&
+      this.currentWaveIdx === 1 &&
+      !this.crisisTriggeredWaves.has(1) &&
+      this.waves.length >= 2
+
+    if (shouldTelegraph) {
+      this.crisisTriggeredWaves.add(1)
+      const nextWave = this.waves[this.currentWaveIdx + 1]
+      this.telegraphedCrises = buildDualTelegraphedCrises({
+        runId: this.runId,
+        waveIndex: this.currentWaveIdx,
+        waveAgents: wave.agents.map((a) => a.agent),
+        nextWaveAgents: (nextWave?.agents ?? []).map((a) => a.agent),
+        allMembers: this.params.members,
+        mode: this.params.mode,
+        missionId: this.params.missionId,
+        autoChaosDemo: this.params.autoChaosDemo,
+        modelOverrides: this.modelOverrides,
+      })
+      if (this.telegraphedCrises.length > 0) {
+        this.awaitingCrisis = true
+        this.clearTimers()
+        const leaderId = this.params.team.leader_id || this.params.members[0]?.id || null
+        for (const cr of this.telegraphedCrises) {
+          this.messageCount += 1
+          this.emit('agent.message', cr.agent_id, leaderId ?? cr.agent_id, {
+            kind: 'critique',
+            summary: `[危机预警] ${cr.title}`,
+            content: cr.headline,
+            crisis_id: cr.id,
+          })
+        }
+        this.emitCrisisState()
+        return
+      }
+    }
+
     if (this.params.requireApproval && wave.approvalBefore) {
       const apr: ArenaApprovalRequest = {
         id: `arena_apr_${this.runId}_${this.currentWaveIdx}`,
@@ -930,6 +1277,42 @@ export class PlaygroundMockEngine {
           if (directive) {
             outputText = `${outputText}\n[已响应人工指令${directive.stance ? ` · ${directive.stance}` : ''}] ${directive.text}`
             this.qualityModifier += 2
+          }
+
+          // Apply real impact of any unmitigated / sacrificed telegraphed crisis targeting this agent
+          const hittingCrisis = this.telegraphedCrises.find(
+            (c) =>
+              c.agent_id === item.agent.id &&
+              (c.status === 'telegraphed' || c.status === 'sacrificed')
+          )
+          if (hittingCrisis) {
+            const penalty = computeCrisisHitPenalty(hittingCrisis)
+            hittingCrisis.status = 'hit'
+            hittingCrisis.resolution_note = penalty.summary
+            this.qualityModifier += penalty.qualityDelta
+            latencyMs = Math.max(120, latencyMs + penalty.latencyDeltaMs)
+            this.totalCostUsd = Number((this.totalCostUsd + penalty.costDeltaUsd).toFixed(6))
+            this.chaosCount += 1
+            if (penalty.triggersCrashEvent) {
+              this.errorCount += 1
+              this.emit('agent.failed', item.agent.id, null, {
+                error: penalty.summary,
+                chaos_fault: 'crash_timeout',
+                latency_ms: penalty.latencyDeltaMs,
+              })
+            }
+            this.emitChaos({
+              id: `chaos_crisis_${this.runId}_${this.chaosCount}`,
+              seq: this.seq + 1,
+              ts: Math.round((Date.now() / 1000) * 1000) / 1000,
+              agent_id: item.agent.id,
+              fault_type: penalty.chaosFault,
+              detail: penalty.summary,
+              recovered: !penalty.triggersCrashEvent,
+              recovery_note: '未拦截的预警危机已在本波真实生效。',
+            })
+            outputText = `[危机命中 · ${hittingCrisis.title}] ${outputText}`
+            this.emitCrisisState()
           }
 
           // Check if a queued chaos fault targets this agent (or first agent in wave)
@@ -1094,6 +1477,7 @@ export class PlaygroundMockEngine {
             })
           }
 
+          this.completedAgentIds.add(item.agent.id)
           this.emit('agent.completed', item.agent.id, null, {
             task: item.taskTitle,
             output: outputText,
@@ -1210,6 +1594,31 @@ export class PlaygroundMockEngine {
   private emitChaos(chaos: ArenaChaosEvent): void {
     for (const listener of this.chaosListeners) {
       listener(chaos)
+    }
+  }
+
+  private emitCrisisState(): void {
+    const payload = {
+      crises: deepClone(this.telegraphedCrises),
+      awaiting: this.awaitingCrisis,
+      budget: deepClone(this.resourceBudget),
+    }
+    for (const listener of this.crisisListeners) {
+      listener(payload)
+    }
+  }
+
+  private emitDecision(record: ArenaDecisionRecord): void {
+    const cloned = deepClone(record)
+    for (const listener of this.decisionListeners) {
+      listener(cloned)
+    }
+  }
+
+  private emitRollback(snapshot: ArenaCheckpointSnapshot): void {
+    const cloned = deepClone(snapshot)
+    for (const listener of this.rollbackListeners) {
+      listener(cloned)
     }
   }
 }
@@ -1808,6 +2217,9 @@ export interface StrategyRaceRunnerInput {
   temperatureOverride?: number
   laneA: { strategy: StrategyType; team: AgentTeam; members: CustomAgentProfile[] }
   laneB: { strategy: StrategyType; team: AgentTeam; members: CustomAgentProfile[] }
+  midRaceTradeoff?: { laneA: RaceTradeoffChoice; laneB: RaceTradeoffChoice }
+  getMidRaceTradeoff?: () => { laneA: RaceTradeoffChoice; laneB: RaceTradeoffChoice }
+  onRaceCrisis?: (crisis: RaceCrisisEvent) => void
   onLaneUpdate: (lane: RaceLaneId, patch: Partial<RaceLaneLiveState>) => void
 }
 
@@ -1815,6 +2227,7 @@ export async function runConcurrentStrategyRace(input: StrategyRaceRunnerInput):
   winner: RaceLaneId | 'tie'
   winnerHeadline: string
   causalDiff: RaceCausalFactor[]
+  resolvedCrisis: RaceCrisisEvent
 }> {
   const batchA = runStrategyBatch({
     goal: input.goal,
@@ -1835,18 +2248,35 @@ export async function runConcurrentStrategyRace(input: StrategyRaceRunnerInput):
     temperatureOverride: input.temperatureOverride,
   })
 
-  const metricA = batchA.results[0]!
-  const metricB = batchB.results[0]!
+  const rawMetricA = batchA.results[0]!
+  const rawMetricB = batchB.results[0]!
+  const initialTradeoff = input.getMidRaceTradeoff?.() ??
+    input.midRaceTradeoff ?? { laneA: 'none' as RaceTradeoffChoice, laneB: 'none' as RaceTradeoffChoice }
+
+  let midCrisis = createMidRaceCrisis(initialTradeoff.laneA, initialTradeoff.laneB)
+  let midCrisisTriggered = false
+  let finalMetricA = applyRaceTradeoffToMetrics(rawMetricA, initialTradeoff.laneA)
+  let finalMetricB = applyRaceTradeoffToMetrics(rawMetricB, initialTradeoff.laneB)
+
+  const resolveMidCrisisIfNeeded = () => {
+    if (midCrisisTriggered) return
+    midCrisisTriggered = true
+    const live = input.getMidRaceTradeoff?.() ?? initialTradeoff
+    midCrisis = createMidRaceCrisis(live.laneA, live.laneB)
+    input.onRaceCrisis?.(deepClone(midCrisis))
+    finalMetricA = applyRaceTradeoffToMetrics(rawMetricA, live.laneA)
+    finalMetricB = applyRaceTradeoffToMetrics(rawMetricB, live.laneB)
+  }
 
   const replayLane = async (
     lane: RaceLaneId,
-    metric: StrategyMetrics,
+    rawMetric: StrategyMetrics,
     members: CustomAgentProfile[]
   ) => {
-    const events = metric.events
+    const events = rawMetric.events
     const totalSteps = Math.max(1, events.length)
-    // Faster strategy ticks faster so user physically sees the faster lane finish first!
-    const totalVisualMs = Math.max(900, Math.min(2400, Math.round(metric.execution_time_ms * 0.65)))
+    const getMetric = () => (lane === 'A' ? finalMetricA : finalMetricB)
+    const totalVisualMs = Math.max(900, Math.min(2400, Math.round(getMetric().execution_time_ms * 0.65)))
     const stepDelay = Math.max(35, Math.round(totalVisualMs / totalSteps))
 
     const streamed: AgentExecutionEvent[] = []
@@ -1880,6 +2310,12 @@ export async function runConcurrentStrategyRace(input: StrategyRaceRunnerInput):
         members.find((m) => m.id === ev.agent_id)?.name ??
         (ev.agent_id || 'Orchestrator')
 
+      const pct = Math.min(98, Math.round(((i + 1) / totalSteps) * 100))
+      if (pct >= 50) {
+        resolveMidCrisisIfNeeded()
+      }
+      const metric = getMetric()
+
       if (ev.type === 'agent.started') accCalls += 1
       if (ev.type === 'agent.failed') accErrors += 1
       if (ev.type === 'agent.completed') {
@@ -1891,7 +2327,6 @@ export async function runConcurrentStrategyRace(input: StrategyRaceRunnerInput):
         )
       }
 
-      const pct = Math.min(98, Math.round(((i + 1) / totalSteps) * 100))
       const stepLabel =
         ev.type === 'agent.tool.started'
           ? `调用 ${String(p.tool_name ?? 'tool')}`
@@ -1917,26 +2352,39 @@ export async function runConcurrentStrategyRace(input: StrategyRaceRunnerInput):
       })
     }
 
+    const finalM = getMetric()
     input.onLaneUpdate(lane, {
-      status: metric.status === 'completed' ? 'completed' : 'failed',
+      status: finalM.status === 'completed' ? 'completed' : 'failed',
       progress_pct: 100,
-      current_step_label: metric.status === 'completed' ? '冲线完成' : '受限结束',
-      execution_time_ms: metric.execution_time_ms,
-      token_consumption: metric.token_consumption,
-      estimated_cost_usd: metric.estimated_cost_usd,
-      quality_score: metric.quality_score,
-      agent_calls: metric.agent_calls,
+      current_step_label: finalM.status === 'completed' ? '冲线完成' : '受限结束',
+      execution_time_ms: finalM.execution_time_ms,
+      token_consumption: finalM.token_consumption,
+      estimated_cost_usd: finalM.estimated_cost_usd,
+      quality_score: finalM.quality_score,
+      agent_calls: finalM.agent_calls,
       error_count: accErrors,
       events: [...streamed],
-      summary: metric.summary,
+      summary: finalM.summary,
     })
   }
 
   // True concurrent head-to-head execution!
   await Promise.all([
-    replayLane('A', metricA, input.laneA.members),
-    replayLane('B', metricB, input.laneB.members),
+    replayLane('A', rawMetricA, input.laneA.members),
+    replayLane('B', rawMetricB, input.laneB.members),
   ])
+  resolveMidCrisisIfNeeded()
+
+  const liveFinalChoices = input.getMidRaceTradeoff?.() ?? initialTradeoff
+  const { resolvedCrisis, causalFactor } = buildRaceCrisisResolution(
+    midCrisis,
+    liveFinalChoices.laneA,
+    liveFinalChoices.laneB
+  )
+  input.onRaceCrisis?.(deepClone(resolvedCrisis))
+
+  const metricA = finalMetricA
+  const metricB = finalMetricB
 
   const maxTime = Math.max(1, metricA.execution_time_ms, metricB.execution_time_ms)
   const maxTok = Math.max(1, metricA.token_consumption, metricB.token_consumption)
@@ -1964,6 +2412,7 @@ export async function runConcurrentStrategyRace(input: StrategyRaceRunnerInput):
       : `赛道 ${winner}（${winM.label}）胜出：${timeDeltaMs > 0 ? `快 ${timeDeltaMs}ms` : `质量领先 ${qualDelta >= 0 ? `+${qualDelta}` : qualDelta} 分`}，综合得分 ${Math.max(scoreA, scoreB).toFixed(1)} vs ${Math.min(scoreA, scoreB).toFixed(1)}。`
 
   const causalDiff: RaceCausalFactor[] = [
+    causalFactor,
     {
       factor: '关键路径耗时与并行度',
       winner_value: `${winM.execution_time_ms} ms`,
@@ -2002,7 +2451,7 @@ export async function runConcurrentStrategyRace(input: StrategyRaceRunnerInput):
     },
   ]
 
-  return { winner, winnerHeadline, causalDiff }
+  return { winner, winnerHeadline, causalDiff, resolvedCrisis }
 }
 
 // ---------------------------------------------------------------------------

@@ -533,6 +533,35 @@ onUnmounted(() => {
                 <strong class="challenge-title">{{ challenge.title }}</strong>
                 <p class="challenge-obj">{{ challenge.objective }}</p>
 
+                <p
+                  v-if="challenge.tradeoff_dilemma"
+                  class="challenge-dilemma"
+                >
+                  <span class="dilemma-tag">核心取舍</span>
+                  <span>{{ challenge.tradeoff_dilemma }}</span>
+                </p>
+
+                <div
+                  v-if="pStore.missionBestRecords[challenge.id]"
+                  class="challenge-best-row mono-num"
+                >
+                  <span>
+                    最佳成本 ${{ pStore.missionBestRecords[challenge.id]!.best_cost_usd.toFixed(4) }}
+                  </span>
+                  <span>·</span>
+                  <span>
+                    最快延迟 {{ pStore.missionBestRecords[challenge.id]!.best_latency_ms }}ms
+                  </span>
+                  <span>·</span>
+                  <span>
+                    最高质量 {{ pStore.missionBestRecords[challenge.id]!.best_quality }} 分
+                  </span>
+                  <span>·</span>
+                  <span>
+                    已挑战 {{ pStore.missionBestRecords[challenge.id]!.attempts }} 次
+                  </span>
+                </div>
+
                 <div
                   v-if="challenge.constraints && challenge.constraints.length > 0"
                   class="challenge-constraints"
@@ -557,7 +586,7 @@ onUnmounted(() => {
                     :data-testid="`start-mission-${challenge.id}`"
                     @click="pStore.startMission(challenge.id)"
                   >
-                    <span>{{ challenge.completed ? '再次挑战' : '开始任务' }}</span>
+                    <span>{{ challenge.completed ? '复玩刷新帕累托' : '开始任务' }}</span>
                     <ArrowRight :size="12" />
                   </LabButton>
                 </div>
@@ -1204,6 +1233,41 @@ onUnmounted(() => {
   font-size: 12px;
   color: var(--ink-secondary);
   line-height: 1.5;
+}
+
+.challenge-dilemma {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-control);
+  background-color: var(--status-waiting-tint);
+  color: var(--ink-primary);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.dilemma-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background-color: var(--bg-surface);
+  color: var(--status-waiting);
+  flex-shrink: 0;
+}
+
+.challenge-best-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: var(--radius-control);
+  background-color: var(--bg-well);
+  border: 1px solid var(--border-subtle);
+  font-size: 10.5px;
+  color: var(--ink-secondary);
 }
 
 .challenge-constraints {

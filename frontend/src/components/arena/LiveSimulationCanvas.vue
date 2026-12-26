@@ -10,6 +10,7 @@ import {
   type AgentRoleArchetype,
   type ArenaTimelineSnapshot,
   type CustomAgentProfile,
+  type TelegraphedCrisis,
 } from '@/contracts'
 import LabButton from '@/components/ui/LabButton.vue'
 
@@ -104,6 +105,33 @@ const agentById = computed(() => {
   for (const a of pStore.agents) map.set(a.id, a)
   return map
 })
+
+const crisisByAgentId = computed(() => {
+  const map = new Map<string, TelegraphedCrisis>()
+  for (const c of pStore.arenaTelegraphedCrises) {
+    map.set(c.agent_id, c)
+  }
+  return map
+})
+
+const activeTelegraphedCount = computed(
+  () =>
+    pStore.arenaTelegraphedCrises.filter((c) => c.status === 'telegraphed')
+      .length
+)
+
+function crisisBadgeText(crisis: TelegraphedCrisis): string {
+  if (crisis.status === 'mitigated') {
+    return truncateName(`已化解: ${crisis.chosen_action_label ?? '已应对'}`, 16)
+  }
+  if (crisis.status === 'sacrificed') {
+    return truncateName(`战略放弃 · ${crisis.title}`, 16)
+  }
+  if (crisis.status === 'hit') {
+    return truncateName(`危机命中 · ${crisis.title}`, 16)
+  }
+  return truncateName(`${crisis.title} (${crisis.predicted_impact.summary})`, 18)
+}
 
 // ---------------------------------------------------------------------------
 // Timeline Scrubbing & Snapshot Lookup
@@ -811,6 +839,14 @@ function handleEventRowClick(ev: AgentExecutionEvent) {
           <span class="sim-stage__title">实时多 Agent 协作图谱</span>
           <span class="sim-mode-tag mono">{{ pStore.arenaMode }}</span>
 
+          <span
+            v-if="activeTelegraphedCount >= 2"
+            class="dual-crisis-pill"
+            data-testid="canvas-dual-crisis-pill"
+          >
+            Critic 席位仅 1 个，请在上方决策台取舍
+          </span>
+
           <div v-if="activeSnapshot" class="scrub-preview-pill">
             <History :size="11" />
             <span class="mono-num">历史回放预览 · Event #{{ activeSnapshot.seq }}</span>
@@ -848,7 +884,7 @@ function handleEventRowClick(ev: AgentExecutionEvent) {
         <svg
           ref="svgRef"
           class="sim-svg"
-          viewBox="0 0 660 256"
+          viewBox="0 -26 660 290"
           preserveAspectRatio="xMidYMid meet"
           role="img"
           aria-label="多 Agent 实时协作状态图"
@@ -886,8 +922,8 @@ function handleEventRowClick(ev: AgentExecutionEvent) {
             </marker>
           </defs>
 
-          <rect width="100%" height="100%" fill="var(--bg-canvas)" />
-          <rect width="100%" height="100%" :fill="`url(#${gridId})`" />
+          <rect x="0" y="-26" width="660" height="290" fill="var(--bg-canvas)" />
+          <rect x="0" y="-26" width="660" height="290" :fill="`url(#${gridId})`" />
 
           <!-- Collaboration Edges -->
           <g class="sim-edges">
@@ -947,6 +983,58 @@ function handleEventRowClick(ev: AgentExecutionEvent) {
               @keydown.space.prevent="pStore.selectArenaAgent(node.agent.id)"
             >
               <g class="node-visual">
+                <!-- Telegraphed / Mitigated Crisis Capsule Above Node -->
+                <g
+                  v-if="crisisByAgentId.get(node.agent.id)"
+                  transform="translate(0, -22)"
+                  pointer-events="none"
+                >
+                  <rect
+                    x="0"
+                    y="0"
+                    :width="NODE_W"
+                    height="18"
+                    rx="5"
+                    :fill="
+                      crisisByAgentId.get(node.agent.id)!.status === 'mitigated'
+                        ? 'var(--status-completed-tint)'
+                        : crisisByAgentId.get(node.agent.id)!.status === 'telegraphed'
+                          ? 'var(--status-retrying-tint)'
+                          : 'var(--status-failed-tint)'
+                    "
+                    :stroke="
+                      crisisByAgentId.get(node.agent.id)!.status === 'mitigated'
+                        ? 'var(--status-completed)'
+                        : crisisByAgentId.get(node.agent.id)!.status === 'telegraphed'
+                          ? 'var(--status-retrying)'
+                          : 'var(--status-failed)'
+                    "
+                    stroke-width="1.2"
+                    :stroke-dasharray="
+                      crisisByAgentId.get(node.agent.id)!.status === 'telegraphed'
+                        ? '4 2'
+                        : undefined
+                    "
+                  />
+                  <text
+                    :x="NODE_W / 2"
+                    y="12"
+                    text-anchor="middle"
+                    :fill="
+                      crisisByAgentId.get(node.agent.id)!.status === 'mitigated'
+                        ? 'var(--status-completed)'
+                        : crisisByAgentId.get(node.agent.id)!.status === 'telegraphed'
+                          ? 'var(--status-retrying)'
+                          : 'var(--status-failed)'
+                    "
+                    font-size="8.8"
+                    font-weight="600"
+                    font-family="var(--font-sans)"
+                  >
+                    {{ crisisBadgeText(crisisByAgentId.get(node.agent.id)!) }}
+                  </text>
+                </g>
+
                 <!-- Event-driven Chaos Shockwave Ring -->
                 <rect
                   :data-chaos-ring="node.agent.id"
@@ -1189,8 +1277,44 @@ function handleEventRowClick(ev: AgentExecutionEvent) {
                   font-size="10"
                   font-family="var(--font-sans)"
                 >
-                  {{ getNodeTask(node.agent.id) }}
+                  {{
+                    pStore.arenaResourceBudget.critic_assigned_agent_id === node.agent.id
+                      ? truncateName(getNodeTask(node.agent.id), 9)
+                      : getNodeTask(node.agent.id)
+                  }}
                 </text>
+
+                <!-- Critic Assigned Corner Badge -->
+                <g
+                  v-if="
+                    pStore.arenaResourceBudget.critic_assigned_agent_id ===
+                    node.agent.id
+                  "
+                  transform="translate(103, 52)"
+                  pointer-events="none"
+                >
+                  <rect
+                    x="0"
+                    y="0"
+                    width="57"
+                    height="16"
+                    rx="8"
+                    fill="var(--agent-critic-soft)"
+                    stroke="var(--agent-critic)"
+                    stroke-width="0.9"
+                  />
+                  <text
+                    x="28.5"
+                    y="11"
+                    text-anchor="middle"
+                    fill="var(--agent-critic)"
+                    font-size="8.5"
+                    font-weight="600"
+                    font-family="var(--font-sans)"
+                  >
+                    Critic 驻守
+                  </text>
+                </g>
               </g>
             </g>
           </g>
@@ -1300,10 +1424,21 @@ function handleEventRowClick(ev: AgentExecutionEvent) {
 .sim-shell {
   display: flex;
   flex-direction: column;
-  flex: 1;
-  min-height: 0;
+  flex: 1 0 330px;
+  min-height: 330px;
   overflow: hidden;
   background-color: var(--bg-canvas);
+}
+
+.dual-crisis-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background-color: var(--status-retrying-tint);
+  border: 1px solid color-mix(in srgb, var(--status-retrying) 42%, transparent);
+  color: var(--status-retrying);
+  white-space: nowrap;
 }
 
 .sim-stage {

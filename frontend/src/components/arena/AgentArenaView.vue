@@ -26,6 +26,7 @@ import {
   Send,
   GitFork,
   Cpu,
+  BookmarkCheck,
 } from 'lucide-vue-next'
 import {
   usePlaygroundStore,
@@ -39,6 +40,8 @@ import {
 import PanelHeader from '@/components/ui/PanelHeader.vue'
 import LabButton from '@/components/ui/LabButton.vue'
 import LiveSimulationCanvas from './LiveSimulationCanvas.vue'
+import CrisisDecisionDeck from './CrisisDecisionDeck.vue'
+import MissionParetoDebrief from './MissionParetoDebrief.vue'
 
 const pStore = usePlaygroundStore()
 
@@ -484,6 +487,19 @@ function formatDeltaNum(diff: number, unit: string, invertBetter = false): {
             <ShieldCheck :size="12" />
             <span>人工审批</span>
           </button>
+
+          <button
+            type="button"
+            class="approval-pill"
+            :class="{ 'is-on': pStore.arenaCrisisPressure }"
+            :aria-pressed="pStore.arenaCrisisPressure"
+            data-testid="crisis-pressure-toggle"
+            title="开启后将在 Wave 1 预告双线冲突危机与稀缺资源博弈"
+            @click="pStore.setArenaCrisisPressure(!pStore.arenaCrisisPressure)"
+          >
+            <AlertTriangle :size="12" />
+            <span>危机压力</span>
+          </button>
         </div>
 
         <div class="transport-actions">
@@ -510,6 +526,28 @@ function formatDeltaNum(diff: number, unit: string, invertBetter = false): {
             <Play v-if="pStore.arenaStatus === 'paused'" :size="13" />
             <Pause v-else :size="13" />
             <span>{{ pStore.arenaStatus === 'paused' ? '恢复' : '暂停' }}</span>
+          </LabButton>
+
+          <LabButton
+            v-if="canPauseOrResume || pStore.arenaAwaitingCrisis"
+            variant="secondary"
+            size="sm"
+            title="保存当前波次检查点"
+            @click="pStore.saveArenaCheckpoint()"
+          >
+            <BookmarkCheck :size="12" />
+            <span>检查点</span>
+          </LabButton>
+
+          <LabButton
+            v-if="pStore.arenaResourceBudget.checkpoint_saved_wave !== null"
+            variant="ghost"
+            size="sm"
+            title="回滚至已保存的检查点波次"
+            @click="pStore.rollbackArenaToCheckpoint()"
+          >
+            <RotateCcw :size="12" />
+            <span>回滚</span>
           </LabButton>
 
           <LabButton
@@ -890,6 +928,11 @@ function formatDeltaNum(diff: number, unit: string, invertBetter = false): {
             </span>
           </div>
           <p class="approval-desc">{{ pStore.arenaApproval.detail }}</p>
+          <div class="approval-tradeoff-note mono-num">
+            <span>快速批准：0ms 延迟 / 跳过二次复核</span>
+            <span>·</span>
+            <span>拒绝并重议：+6 质量 / +460ms / +$0.0008</span>
+          </div>
           <div class="approval-controls">
             <input
               v-model="approvalComment"
@@ -976,6 +1019,12 @@ function formatDeltaNum(diff: number, unit: string, invertBetter = false): {
         </div>
 
         <LiveSimulationCanvas />
+
+        <!-- Dual-Front Telegraphed Crisis & Scarce Resource Decision Deck -->
+        <CrisisDecisionDeck />
+
+        <!-- Post-Run Pareto Debrief & 1-Click Fork-Replay Presets -->
+        <MissionParetoDebrief />
 
         <!-- Team Execution Outcome Card -->
         <div v-if="pStore.arenaOutcome" class="outcome-strip">
@@ -1851,8 +1900,21 @@ function formatDeltaNum(diff: number, unit: string, invertBetter = false): {
   max-height: 100%;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
   background-color: var(--bg-canvas);
+}
+
+.approval-tradeoff-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--ink-secondary);
+  padding: 4px 8px;
+  border-radius: var(--radius-control);
+  background-color: var(--bg-well);
 }
 
 /* Chaos Dock & Human Steering Strip */

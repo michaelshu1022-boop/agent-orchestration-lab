@@ -32,6 +32,7 @@ import {
 } from '@/contracts'
 import LabButton from '@/components/ui/LabButton.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
+import WorkshopTradeoffPreview from './WorkshopTradeoffPreview.vue'
 
 const pStore = usePlaygroundStore()
 const labStore = useLabStore()
@@ -1215,6 +1216,9 @@ function roleSoft(role: AgentRoleArchetype): string {
               </span>
             </div>
           </div>
+
+          <!-- Live Dual-Crisis Stress Tradeoff Preview -->
+          <WorkshopTradeoffPreview :draft="draft" />
 
           <!-- 1-Click Workshop Sandbox Test -->
           <div class="sandbox-box">

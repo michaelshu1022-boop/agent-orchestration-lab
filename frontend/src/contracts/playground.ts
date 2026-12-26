@@ -1,5 +1,15 @@
 import { inject, type InjectionKey } from 'vue'
 import type { AppModuleId } from './store'
+import type {
+  ArenaDecisionRecord,
+  ArenaResourceBudget,
+  ForkTradeoffPreset,
+  MissionBestRecord,
+  MissionParetoSnapshot,
+  RaceCrisisEvent,
+  RaceTradeoffChoice,
+  TelegraphedCrisis,
+} from './arenaTradeoff'
 
 export type ThemeMode = 'light' | 'dark'
 
@@ -399,6 +409,7 @@ export interface ChallengeItem {
   reward?: MissionUnlockReward
   stars?: 0 | 1 | 2 | 3
   best_score?: number
+  tradeoff_dilemma?: string
 }
 
 export interface ActiveMissionState {
@@ -530,6 +541,13 @@ export interface PlaygroundStore {
   arenaLiveLatencyMs: number
   arenaLiveQuality: number
   chaosDemoActive: boolean
+  arenaCrisisPressure: boolean
+  arenaTelegraphedCrises: TelegraphedCrisis[]
+  arenaAwaitingCrisis: boolean
+  arenaResourceBudget: ArenaResourceBudget
+  arenaDecisionLog: ArenaDecisionRecord[]
+  arenaLastParetoDebrief: MissionParetoSnapshot | null
+  missionBestRecords: Record<string, MissionBestRecord>
   selectTeam(teamId: string): void
   createTeam(
     draft: Omit<AgentTeam, 'id' | 'created_at' | 'is_official'>
@@ -562,6 +580,12 @@ export interface PlaygroundStore {
   ): void
   clearForkComparison(): void
   launchChaosDemo(): void
+  setArenaCrisisPressure(v: boolean): void
+  resolveArenaCrisis(crisisId: string, actionId: string): void
+  continuePastArenaCrises(): void
+  saveArenaCheckpoint(): void
+  rollbackArenaToCheckpoint(): void
+  applyForkTradeoffPreset(seq: number, preset: ForkTradeoffPreset): void
 
   // Strategy Lab, What-if Simulation & Head-to-Head Live Race
   strategyGoal: string
@@ -575,6 +599,9 @@ export interface PlaygroundStore {
   strategyHistory: StrategyExperimentRecord[]
   savedBestStrategies: SavedBestStrategy[]
   strategyRace: StrategyRaceState
+  raceCrisis: RaceCrisisEvent | null
+  raceLaneATradeoff: RaceTradeoffChoice
+  raceLaneBTradeoff: RaceTradeoffChoice
   setStrategyGoal(goal: string): void
   setStrategyTeamId(teamId: string): void
   toggleStrategySelection(s: StrategyType): void
@@ -587,6 +614,7 @@ export interface PlaygroundStore {
   cloneExperimentForWhatIf(expId: string): void
   saveBestStrategy(expId: string, strategy: StrategyType): void
   setRaceLaneConfig(lane: RaceLaneId, patch: Partial<RaceLaneConfig>): void
+  setRaceTradeoff(lane: RaceLaneId, choice: RaceTradeoffChoice): void
   startStrategyRace(): Promise<void>
   resetStrategyRace(): void
 

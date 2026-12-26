@@ -8,32 +8,46 @@ import type {
   AgentTeam,
   ArenaApprovalRequest,
   ArenaChaosEvent,
+  ArenaDecisionRecord,
   ArenaDirective,
   ArenaForkComparison,
   ArenaMetricDelta,
+  ArenaResourceBudget,
   ArenaRunRecord,
   ArenaRunStatus,
   ArenaTimelineSnapshot,
   ChallengeItem,
   ChaosFaultType,
   CustomAgentProfile,
+  ForkTradeoffPreset,
   LabStore,
+  MissionBestRecord,
   MissionConstraint,
   MissionConstraintStatus,
+  MissionParetoSnapshot,
   PlaygroundCollections,
   PlaygroundStore,
+  RaceCrisisEvent,
   RaceLaneConfig,
   RaceLaneId,
   RaceLaneLiveState,
+  RaceTradeoffChoice,
   SavedBestStrategy,
   StrategyExperimentRecord,
   StrategyRaceState,
   StrategyType,
   TeamCollaborationMode,
   TeamSynergyBadge,
+  TelegraphedCrisis,
   ThemeMode,
   WorkshopSandboxResult,
 } from '@/contracts'
+import {
+  buildForkPresetOptions,
+  computeMissionParetoDebrief,
+  createInitialResourceBudget,
+} from '@/engine/crisisDirector'
+import type { ArenaCheckpointSnapshot } from '@/engine/playgroundEngine'
 import {
   DEFAULT_ACHIEVEMENTS,
   DEFAULT_CHALLENGES,
@@ -54,6 +68,7 @@ import {
 const STORAGE_KEY_THEME = 'aol-v1-theme'
 const STORAGE_KEY_SOUND = 'aol-v1-sound'
 const STORAGE_KEY_PLAYGROUND = 'aol-v1-playground'
+const STORAGE_KEY_PLAYGROUND_STATE = 'aol-v1-playground-state'
 
 interface PersistedPlaygroundData {
   customAgents?: CustomAgentProfile[]
@@ -65,6 +80,7 @@ interface PersistedPlaygroundData {
   completedChallenges?: Record<string, number>
   challengeStars?: Record<string, 0 | 1 | 2 | 3>
   challengeBestScores?: Record<string, number>
+  missionBestRecords?: Record<string, MissionBestRecord>
   unlockedRewardIds?: string[]
   achievementsState?: Record<
     string,
@@ -124,6 +140,38 @@ function loadSavedPlayground(): PersistedPlaygroundData | null {
     return parsed as PersistedPlaygroundData
   } catch {
     return null
+  }
+}
+
+function loadSavedMissionBestRecords(
+  fallback?: Record<string, MissionBestRecord>
+): Record<string, MissionBestRecord> {
+  if (typeof window === 'undefined') return deepClone(fallback ?? {})
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY_PLAYGROUND_STATE)
+    if (raw) {
+      const parsed = JSON.parse(raw) as {
+        missionBestRecords?: Record<string, MissionBestRecord>
+      }
+      if (parsed && parsed.missionBestRecords && typeof parsed.missionBestRecords === 'object') {
+        return deepClone(parsed.missionBestRecords)
+      }
+    }
+  } catch {
+    // Ignore storage parse errors
+  }
+  return deepClone(fallback ?? {})
+}
+
+function savePlaygroundStateExt(missionBestRecords: Record<string, MissionBestRecord>): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(
+      STORAGE_KEY_PLAYGROUND_STATE,
+      JSON.stringify({ missionBestRecords })
+    )
+  } catch {
+    // Ignore storage quota errors
   }
 }
 
@@ -299,6 +347,9 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
     ? [...saved.unlockedRewardIds]
     : []
 
+  const initialMissionBestRecords: Record<string, MissionBestRecord> =
+    loadSavedMissionBestRecords(saved?.missionBestRecords)
+
   const engine = new PlaygroundMockEngine()
   let activeArenaStartedAt = 0
   let sandboxRanWithChaos = false
@@ -341,10 +392,12 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       completedChallenges,
       challengeStars,
       challengeBestScores,
+      missionBestRecords: deepClone(store.missionBestRecords),
       unlockedRewardIds: [...store.unlockedRewardIds],
       achievementsState,
       collections: deepClone(store.collections),
     })
+    savePlaygroundStateExt(deepClone(store.missionBestRecords))
   }
 
   function pushLiveDelta(
@@ -712,6 +765,32 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
           completeChallengeWithStars('ch-self-check-team', stars, qualityScore)
         }
 
+        // Compute Pareto Debrief & update persisted MissionBestRecord
+        const missionId = store.activeMission?.mission_id ?? null
+        const firstCrisisDecisionSeq =
+          store.arenaDecisionLog.find((d) => Boolean(d.crisis_id))?.seq ??
+          store.arenaSnapshots[Math.min(3, Math.max(0, store.arenaSnapshots.length - 1))]?.seq ??
+          1
+        const { snapshot: paretoSnap, updatedBest } = computeMissionParetoDebrief({
+          runId: event.run_id,
+          missionId,
+          costUsd,
+          latencyMs: durationMs,
+          quality: qualityScore,
+          budget: store.arenaResourceBudget,
+          decisions: store.arenaDecisionLog,
+          crises: store.arenaTelegraphedCrises,
+          existingBest: missionId ? store.missionBestRecords[missionId] ?? null : null,
+          forkRecommendedSeq: firstCrisisDecisionSeq,
+        })
+        store.arenaLastParetoDebrief = paretoSnap
+        if (missionId && updatedBest) {
+          store.missionBestRecords = {
+            ...store.missionBestRecords,
+            [missionId]: updatedBest,
+          }
+        }
+
         store.evaluateActiveMission()
         persistAll()
         break
@@ -768,6 +847,51 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
 
   engine.onEvent(handleArenaEvent)
   engine.onChaos(handleChaosEvent)
+  engine.onCrisisChange(({ crises, awaiting, budget }) => {
+    const wasAwaiting = store.arenaAwaitingCrisis
+    store.arenaTelegraphedCrises = crises
+    store.arenaAwaitingCrisis = awaiting
+    store.arenaResourceBudget = budget
+    if (awaiting && !wasAwaiting) {
+      playCue('chaos', store.soundEnabled)
+      pushLiveDelta('quality', '双线危机预警', 'negative')
+    }
+  })
+  engine.onDecision((record: ArenaDecisionRecord) => {
+    store.arenaDecisionLog.push(record)
+    if (record.quality_delta !== 0) {
+      pushLiveDelta(
+        'quality',
+        `${record.quality_delta > 0 ? '+' : ''}${record.quality_delta} 分`,
+        record.quality_delta > 0 ? 'positive' : 'negative'
+      )
+    }
+    if (record.latency_delta_ms !== 0) {
+      pushLiveDelta(
+        'latency',
+        `${record.latency_delta_ms > 0 ? '+' : ''}${record.latency_delta_ms}ms`,
+        record.latency_delta_ms < 0 ? 'positive' : 'neutral'
+      )
+    }
+  })
+  engine.onRollback((snap: ArenaCheckpointSnapshot) => {
+    store.arenaStatus = 'paused'
+    store.arenaAwaitingCrisis = false
+    store.arenaApproval = null
+    store.arenaLiveTokens = snap.totalTokens
+    store.arenaLiveCostUsd = snap.totalCostUsd
+    store.arenaLiveLatencyMs = snap.simulatedLatencyMs
+    store.arenaActiveModelOverrides = { ...snap.modelOverrides }
+    const completedSet = new Set(snap.completedAgentIds)
+    for (const [aid, node] of Object.entries(store.arenaNodeStates)) {
+      if (!completedSet.has(aid)) {
+        node.status = 'waiting'
+        node.current_task = `已回滚至 Wave ${snap.waveIdx + 1}，待调优续跑`
+        node.error = undefined
+      }
+    }
+    pushLiveDelta('latency', `回滚至 #${snap.seq}`, 'positive')
+  })
 
   const initialMembers = defaultTeam.member_ids
     .map((id) => initialAgents.find((a) => a.id === id))
@@ -919,6 +1043,13 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
     arenaLiveLatencyMs: 0,
     arenaLiveQuality: 0,
     chaosDemoActive: false,
+    arenaCrisisPressure: true,
+    arenaTelegraphedCrises: [] as TelegraphedCrisis[],
+    arenaAwaitingCrisis: false,
+    arenaResourceBudget: createInitialResourceBudget(),
+    arenaDecisionLog: [] as ArenaDecisionRecord[],
+    arenaLastParetoDebrief: null as MissionParetoSnapshot | null,
+    missionBestRecords: initialMissionBestRecords,
 
     selectTeam(teamId) {
       const found = store.teams.find((t) => t.id === teamId)
@@ -945,6 +1076,15 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       store.arenaLiveLatencyMs = 0
       store.arenaLiveQuality = 0
       store.chaosDemoActive = false
+      store.arenaTelegraphedCrises = []
+      store.arenaAwaitingCrisis = false
+      store.arenaDecisionLog = []
+      store.arenaLastParetoDebrief = null
+      store.arenaResourceBudget = createInitialResourceBudget({
+        missionId: store.activeMission?.mission_id ?? null,
+        mode: found.mode,
+        tokenBudget: store.arenaTokenBudget,
+      })
       const members = getTeamMembers(found)
       store.arenaNodeStates = buildInitialNodeStates(members, found.mode, found.leader_id)
       store.selectedArenaAgentId = members[0]?.id ?? null
@@ -1030,6 +1170,10 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       store.arenaLiveCostUsd = 0
       store.arenaLiveLatencyMs = 0
       store.arenaLiveQuality = 88
+      store.arenaTelegraphedCrises = []
+      store.arenaAwaitingCrisis = false
+      store.arenaDecisionLog = []
+      store.arenaLastParetoDebrief = null
       store.arenaStatus = 'running'
       store.arenaNodeStates = buildInitialNodeStates(
         members,
@@ -1054,6 +1198,8 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
           stance: d.stance,
         })),
         autoChaosDemo: false,
+        missionId: store.activeMission?.mission_id ?? null,
+        crisisPressure: store.arenaCrisisPressure,
       })
     },
 
@@ -1112,6 +1258,15 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       store.arenaLiveLatencyMs = 0
       store.arenaLiveQuality = 0
       store.chaosDemoActive = false
+      store.arenaTelegraphedCrises = []
+      store.arenaAwaitingCrisis = false
+      store.arenaDecisionLog = []
+      store.arenaLastParetoDebrief = null
+      store.arenaResourceBudget = createInitialResourceBudget({
+        missionId: store.activeMission?.mission_id ?? null,
+        mode: store.arenaMode,
+        tokenBudget: store.arenaTokenBudget,
+      })
       store.arenaNodeStates = buildInitialNodeStates(
         members,
         store.arenaMode,
@@ -1222,6 +1377,67 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
         tokenBudget: store.arenaTokenBudget,
         modelOverrides: {},
         autoChaosDemo: true,
+        missionId: store.activeMission?.mission_id ?? null,
+        crisisPressure: store.arenaCrisisPressure,
+      })
+    },
+
+    setArenaCrisisPressure(v: boolean) {
+      store.arenaCrisisPressure = Boolean(v)
+    },
+
+    resolveArenaCrisis(crisisId: string, actionId: string) {
+      const targetCrisis = store.arenaTelegraphedCrises.find((c) => c.id === crisisId)
+      const chosenAction = targetCrisis?.actions.find((a) => a.id === actionId)
+      const res = engine.resolveCrisisAction(crisisId, actionId)
+      if (!res.ok) return
+      if (chosenAction?.model_target) {
+        store.arenaActiveModelOverrides = {
+          ...store.arenaActiveModelOverrides,
+          [chosenAction.agent_id]: chosenAction.model_target,
+        }
+      }
+      playCue(chosenAction?.kind === 'accept_loss' ? 'chaos' : 'swap', store.soundEnabled)
+    },
+
+    continuePastArenaCrises() {
+      engine.continuePastCrises()
+    },
+
+    saveArenaCheckpoint() {
+      if (engine.saveCheckpoint(true)) {
+        playCue('swap', store.soundEnabled)
+      }
+    },
+
+    rollbackArenaToCheckpoint() {
+      if (engine.rollbackToCheckpoint()) {
+        playCue('swap', store.soundEnabled)
+      }
+    },
+
+    applyForkTradeoffPreset(seq: number, preset: ForkTradeoffPreset) {
+      const cfg = buildForkPresetOptions(preset)
+      store.forkAndReplayFromSeq(seq, {
+        modelOverride: cfg.modelOverride,
+        directive: cfg.directive,
+        faultType: cfg.faultType,
+      })
+      const cmp = store.arenaForkComparison
+      store.arenaDecisionLog.push({
+        id: `dec_fork_${Date.now().toString(36)}`,
+        seq,
+        ts: Math.round((Date.now() / 1000) * 1000) / 1000,
+        agent_id: getActiveTeam().leader_id || 'coordinator',
+        action_kind: 'fork_replay',
+        label: `从 #${seq} 分叉 · ${cfg.label}`,
+        concept_tag: cfg.conceptTag,
+        outcome_text: cmp?.delta_summary ?? '已完成分叉重演对比。',
+        quality_delta: cmp ? cmp.fork_quality - cmp.baseline_quality : 0,
+        latency_delta_ms: cmp ? cmp.fork_duration_ms - cmp.baseline_duration_ms : 0,
+        cost_delta_usd: cmp
+          ? Number((cmp.fork_cost_usd - cmp.baseline_cost_usd).toFixed(6))
+          : 0,
       })
     },
 
@@ -1254,6 +1470,9 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       winner_headline: '',
       causal_diff: [],
     } as StrategyRaceState,
+    raceCrisis: null as RaceCrisisEvent | null,
+    raceLaneATradeoff: 'none' as RaceTradeoffChoice,
+    raceLaneBTradeoff: 'none' as RaceTradeoffChoice,
 
     setStrategyGoal(goal) {
       store.strategyGoal = goal
@@ -1399,6 +1618,22 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       }
     },
 
+    setRaceTradeoff(lane: RaceLaneId, choice: RaceTradeoffChoice) {
+      if (lane === 'A') {
+        store.raceLaneATradeoff = choice
+      } else {
+        store.raceLaneBTradeoff = choice
+      }
+      if (store.raceCrisis) {
+        store.raceCrisis = {
+          ...store.raceCrisis,
+          lane_a_choice: store.raceLaneATradeoff,
+          lane_b_choice: store.raceLaneBTradeoff,
+        }
+      }
+      playCue('swap', store.soundEnabled)
+    },
+
     async startStrategyRace() {
       if (store.strategyRace.status === 'running') return
       const goal = store.strategyGoal.trim() || defaultRaceGoal
@@ -1417,29 +1652,40 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
       store.strategyRace.causal_diff = []
       store.strategyRace.started_at = Date.now()
       store.strategyRace.completed_at = undefined
+      store.raceCrisis = null
 
       playCue('start', store.soundEnabled)
 
-      const { winner, winnerHeadline, causalDiff } = await runConcurrentStrategyRace({
-        goal,
-        tokenBudget: store.whatIfTokenBudget,
-        modelOverride: store.whatIfModelOverride,
-        temperatureOverride: store.whatIfTemperature,
-        laneA: {
-          strategy: store.strategyRace.laneA.strategy,
-          team: deepClone(teamA),
-          members: deepClone(getTeamMembers(teamA)),
-        },
-        laneB: {
-          strategy: store.strategyRace.laneB.strategy,
-          team: deepClone(teamB),
-          members: deepClone(getTeamMembers(teamB)),
-        },
-        onLaneUpdate(lane, patch) {
-          const target = lane === 'A' ? store.strategyRace.laneA : store.strategyRace.laneB
-          Object.assign(target, patch)
-        },
-      })
+      const { winner, winnerHeadline, causalDiff, resolvedCrisis } =
+        await runConcurrentStrategyRace({
+          goal,
+          tokenBudget: store.whatIfTokenBudget,
+          modelOverride: store.whatIfModelOverride,
+          temperatureOverride: store.whatIfTemperature,
+          laneA: {
+            strategy: store.strategyRace.laneA.strategy,
+            team: deepClone(teamA),
+            members: deepClone(getTeamMembers(teamA)),
+          },
+          laneB: {
+            strategy: store.strategyRace.laneB.strategy,
+            team: deepClone(teamB),
+            members: deepClone(getTeamMembers(teamB)),
+          },
+          getMidRaceTradeoff: () => ({
+            laneA: store.raceLaneATradeoff,
+            laneB: store.raceLaneBTradeoff,
+          }),
+          onRaceCrisis(cr) {
+            store.raceCrisis = cr
+          },
+          onLaneUpdate(lane, patch) {
+            const target = lane === 'A' ? store.strategyRace.laneA : store.strategyRace.laneB
+            Object.assign(target, patch)
+          },
+        })
+
+      store.raceCrisis = resolvedCrisis
 
       store.strategyRace.status = 'completed'
       store.strategyRace.winner = winner
@@ -1487,6 +1733,7 @@ export function createPlaygroundStore(labStore: LabStore): PlaygroundStore {
         winner_headline: '',
         causal_diff: [],
       }
+      store.raceCrisis = null
     },
 
     // Playable Missions, History, Discovery, Challenges, Achievements & Collections

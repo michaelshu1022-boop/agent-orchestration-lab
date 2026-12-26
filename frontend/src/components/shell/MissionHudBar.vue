@@ -10,6 +10,10 @@ import {
   Award,
   RotateCcw,
   X,
+  Shield,
+  Zap,
+  AlertTriangle,
+  TrendingUp,
 } from 'lucide-vue-next'
 import { usePlaygroundStore } from '@/contracts'
 import LabButton from '@/components/ui/LabButton.vue'
@@ -20,6 +24,28 @@ const barRef = ref<HTMLElement | null>(null)
 let mm: gsap.MatchMedia | null = null
 
 const mission = computed(() => pStore.activeMission)
+
+const isArenaActiveMission = computed(
+  () =>
+    mission.value?.status === 'active' &&
+    mission.value.target_module === 'arena'
+)
+
+const criticRemaining = computed(() =>
+  Math.max(
+    0,
+    pStore.arenaResourceBudget.critic_slots_total -
+      pStore.arenaResourceBudget.critic_slots_used
+  )
+)
+
+const telegraphedCount = computed(
+  () =>
+    pStore.arenaTelegraphedCrises.filter((c) => c.status === 'telegraphed')
+      .length
+)
+
+const paretoDebrief = computed(() => pStore.arenaLastParetoDebrief)
 
 const statusLabel = computed(() => {
   if (!mission.value) return ''
@@ -107,6 +133,32 @@ onUnmounted(() => {
         <Award :size="12" />
         <span>已解锁: {{ mission.reward_unlocked.title }}</span>
       </span>
+
+      <template v-if="isArenaActiveMission">
+        <span class="hud-scarce-pill mono-num">
+          <Shield :size="11" />
+          <span>Critic {{ criticRemaining }}/{{ pStore.arenaResourceBudget.critic_slots_total }}</span>
+        </span>
+        <span class="hud-scarce-pill mono-num">
+          <Zap :size="11" />
+          <span>干预 {{ pStore.arenaResourceBudget.interventions_remaining }}/{{ pStore.arenaResourceBudget.interventions_total }}</span>
+        </span>
+        <span
+          v-if="telegraphedCount > 0"
+          class="hud-crisis-alert-pill mono-num"
+          data-testid="hud-telegraphed-crisis-pill"
+        >
+          <AlertTriangle :size="11" />
+          <span>待决策危机 x{{ telegraphedCount }}</span>
+        </span>
+      </template>
+
+      <template v-if="mission.status === 'passed' && paretoDebrief">
+        <span class="hud-pareto-pill">
+          <TrendingUp :size="11" />
+          <span>{{ paretoDebrief.profile_label }} · 复玩冲更高帕累托</span>
+        </span>
+      </template>
     </div>
 
     <div class="hud-constraints" aria-label="任务约束实时检查">
@@ -241,6 +293,51 @@ onUnmounted(() => {
   background-color: var(--agent-judge-soft);
   border: 1px solid color-mix(in srgb, var(--agent-judge) 38%, transparent);
   color: var(--agent-judge);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hud-scarce-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-control);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hud-crisis-alert-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  background-color: var(--status-retrying-tint);
+  border: 1px solid color-mix(in srgb, var(--status-retrying) 44%, transparent);
+  color: var(--status-retrying);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hud-pareto-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent-tint);
+  border: 1px solid var(--accent-border);
+  color: var(--accent-primary);
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;

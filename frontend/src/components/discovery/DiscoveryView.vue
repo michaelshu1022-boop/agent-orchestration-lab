@@ -413,6 +413,33 @@ const REWARD_KIND_LABELS: Record<MissionUnlockReward['kind'], string> = {
               <h3 class="challenge-card__title">{{ ch.title }}</h3>
               <p class="challenge-card__desc">{{ ch.description }}</p>
 
+              <!-- Core In-Run Tradeoff Dilemma -->
+              <div v-if="ch.tradeoff_dilemma" class="dilemma-banner">
+                <span class="dilemma-pill">核心取舍困境</span>
+                <span>{{ ch.tradeoff_dilemma }}</span>
+              </div>
+
+              <!-- Personal Best 3-Dimension Pareto Record -->
+              <div
+                v-if="pStore.missionBestRecords[ch.id]"
+                class="best-record-strip mono-num"
+              >
+                <span class="best-pill">
+                  已挑战 {{ pStore.missionBestRecords[ch.id]!.attempts }} 次
+                </span>
+                <span>
+                  最佳成本 ${{ pStore.missionBestRecords[ch.id]!.best_cost_usd.toFixed(4) }}
+                </span>
+                <span>·</span>
+                <span>
+                  最快延迟 {{ pStore.missionBestRecords[ch.id]!.best_latency_ms }}ms
+                </span>
+                <span>·</span>
+                <span>
+                  最高质量 {{ pStore.missionBestRecords[ch.id]!.best_quality }} 分
+                </span>
+              </div>
+
               <!-- Real Mission Constraint Pills -->
               <div v-if="ch.constraints && ch.constraints.length > 0" class="constraint-pills">
                 <span
@@ -469,7 +496,7 @@ const REWARD_KIND_LABELS: Record<MissionUnlockReward['kind'], string> = {
                   @click="pStore.startMission(ch.id)"
                 >
                   <Play :size="12" />
-                  <span>{{ ch.completed ? '再次冲星' : '开始任务挑战' }}</span>
+                  <span>{{ ch.completed ? '复玩冲帕累托最优' : '开始任务挑战' }}</span>
                 </LabButton>
               </div>
             </article>
@@ -1200,6 +1227,51 @@ const REWARD_KIND_LABELS: Record<MissionUnlockReward['kind'], string> = {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
+}
+
+.dilemma-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: var(--radius-control);
+  background-color: var(--status-waiting-tint);
+  color: var(--ink-primary);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.dilemma-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background-color: var(--bg-surface);
+  color: var(--status-waiting);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.best-record-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: var(--radius-control);
+  background-color: var(--bg-well);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.best-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent-tint);
+  color: var(--accent-primary);
 }
 
 .constraint-pill {
